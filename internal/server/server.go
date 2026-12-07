@@ -119,10 +119,10 @@ func (s *Server) handleConn(conn net.Conn) {
 
 func peerIdentity(tc *tls.Conn) string {
 	st := tc.ConnectionState()
-	if len(st.PeerCertificates) == 0 {
+	if len(st.VerifiedChains) == 0 || len(st.VerifiedChains[0]) == 0 {
 		return ""
 	}
-	return st.PeerCertificates[0].Subject.CommonName
+	return st.VerifiedChains[0][0].Subject.CommonName
 }
 
 func (s *Server) dispatch(identity string, req proto.Request) proto.Response {

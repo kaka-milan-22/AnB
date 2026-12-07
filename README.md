@@ -94,9 +94,11 @@ request against it (like Kubernetes client-cert auth).
   `syscall.Exec` the child without further prompting (agent-autonomous);
   rules carry an optional env-subset column and label. Companion: `alice write --quiet`
   routes status lines to stderr.
-- **Mutual TLS with a private CA** — no public CA, no ACME. Bob mints its own CA,
-  server cert, and signs each client's CSR. Runs over any network (LAN, VPN,
-  internet).
+- **Post-quantum mTLS** — Alice and Bob require TLS 1.3 with the hybrid
+  X25519MLKEM768 key exchange. Both endpoints verify the peer against the AnB
+  private CA and require ML-DSA-65 public keys and signatures throughout the
+  verified chain. Alice verifies Bob's SAN, and Bob authorizes the verified
+  client certificate's CommonName.
 - **OOB enrollment pairing** — `bob sign-csr` shows the CSR identity, the
   public-key fingerprint, and a one-shot 8-digit pairing code; the Bob operator
   reads the code to Alice over a side channel. `alice install-cert` re-prompts
@@ -160,28 +162,57 @@ protect the endpoints:
 
 ## Install
 
-Requires **Go 1.26.3 or later**.
+Building v3.6.0 requires **Go 1.27.4 or later**. Install both commands from the same tag:
 
 ```sh
-# fastest: fetch the latest release straight onto your PATH
-# Note the /v3/ in the path — Go modules require the major-version
-# suffix for v2+. Tags v2.0.0 and v2.1.0 predate the /v2 module path
-# and cannot be installed via `go install`; tags v2.2.0–v2.6.1 live
-# under /v2/; v3.0.0+ lives under /v3/.
-go install github.com/kaka-milan-22/AnB/v3/cmd/bob@v3.5.0
-go install github.com/kaka-milan-22/AnB/v3/cmd/alice@v3.5.0
-
-# …or build from a local clone of the v3.5.0 tag
-git clone --branch v3.5.0 https://github.com/kaka-milan-22/AnB.git && cd AnB
-go build -o bin/bob   ./cmd/bob
-go build -o bin/alice ./cmd/alice
+go install github.com/kaka-milan-22/AnB/v3/cmd/bob@v3.6.0
+go install github.com/kaka-milan-22/AnB/v3/cmd/alice@v3.6.0
 ```
-
-Use `@latest` in place of `@v3.5.0` to install the latest tagged version. Restart Bob after replacing the binary so the daemon uses the updated authorization rules.
 
 After install, `alice version` / `bob version` (also `-V` / `--version`)
 prints the build info — tag, commit, Go version, platform — read from the
 binary's embedded `runtime/debug.BuildInfo`.
+
+### Upgrade an existing v3.5.0 vault
+
+v3.6.0 requires new ML-DSA-65 credentials for both endpoints. The existing
+AES-256-GCM ciphertext, AAD, key versions and Argon2id-wrapped master keys
+remain usable. **Running `bob init --force` replaces the master-key envelope
+and can make your existing vault unreadable.** Use `--server-cert-only` below.
+
+For a local installation, stop the old Bob and wait for it to exit. Run these
+commands with the new binaries, your existing authorized identity, and the SAN
+and address from your Alice configuration. The example reads only that identity
+from `config.json` using `jq`.
+
+```sh
+alice_dir="${ANB_ALICE_DIR:-$HOME/.anb/alice}"
+bob_dir="${ANB_BOB_DIR:-$HOME/.anb/bob}"
+identity="$(jq -er '.identity' "$alice_dir/config.json")"
+cert_dir="$(mktemp -d)"
+
+bob ca init --dir "$bob_dir" --force
+bob init --dir "$bob_dir" --server-cert-only --host localhost,127.0.0.1
+alice enroll --dir "$alice_dir" --identity "$identity" \
+  --bob 127.0.0.1:8443 --server-name localhost --ca "$bob_dir/ca.crt"
+bob sign-csr --dir "$bob_dir" --out "$cert_dir/client.crt" "$alice_dir/client.csr"
+alice install-cert --dir "$alice_dir" "$cert_dir/client.crt"
+```
+
+Confirm the CSR identity before signing. Compare the SPKI fingerprints printed
+by Bob and Alice and enter Bob's 8-digit pairing code within 10 minutes.
+For additional clients, distribute the new CA and repeat enrollment and pairing
+for each identity before reconnecting it.
+
+```sh
+bob serve -D --dir "$bob_dir" --addr 127.0.0.1:8443
+alice status --dir "$alice_dir" --json
+```
+
+Use the existing master password and any previous serve options such as
+`--ttl`. Once Bob is listening, `bob_reachable` and `bob_unlocked` should
+both be `true`. If the first check reports `connection refused` immediately
+after daemonizing, retry it after startup.
 
 ---
 
@@ -198,13 +229,11 @@ Everything on one machine. (Multi-machine / over-a-network uses the out-of-band
 pairing flow detailed below.)
 
 ```sh
-# install both binaries (Go 1.26.3+)
-go install github.com/kaka-milan-22/AnB/v3/cmd/bob@latest
-go install github.com/kaka-milan-22/AnB/v3/cmd/alice@latest
-
-# --- bob: private CA, wrapped master key, the mTLS daemon (operator, once) ---
+# Fresh installation, using the binaries installed above and default state directories.
 bob ca init                           # → ~/.anb/bob/{ca.crt,ca.key}
 bob init --host localhost             # prompts for a master password (or $ANB_BOB_PASSWORD)
+# Grant alice-local access to the example key on this fresh installation.
+printf '%s\n' '{"rules":{"alice-local":["gh-pat"]}}' > ~/.anb/bob/authz.json
 bob serve -D --addr 127.0.0.1:8443    # prompts password, then detaches
                                       # stop later: kill $(cat ~/.anb/bob/bob.pid)
 
@@ -256,7 +285,8 @@ bob ca init
 bob init --host bob.internal,10.0.0.5
 #   → prompts for a master password (or set $ANB_BOB_PASSWORD)
 
-# run the oracle (foreground)
+# Copy authz.json.example to authz.json and edit its rules for your identities.
+# Then run the oracle (foreground)
 bob serve --addr :8443
 #   → prompts for the master password, then listens on mTLS
 
@@ -447,6 +477,7 @@ when stdout isn't a TTY, which is why the script routes through a temp file.)
 |---|---|
 | `bob ca init [--cn N] [--ttl-years N] [--force]` | Create the private CA |
 | `bob init [--host h1,h2] [--force]` | Generate + wrap the master key, mint the server cert |
+| `bob init --server-cert-only [--host h1,h2]` | Issue a fresh server certificate and key using the current CA, preserving the vault master key |
 | `bob sign-csr <csr> [--out F] [--ttl-days N] [--no-pair]` | Sign an Alice CSR → client cert. Interactive by default: prints CSR identity + pubkey fingerprint + an 8-digit OOB pairing code (10-minute TTL), confirms y/N before signing. `--no-pair` skips pairing and warns. |
 | `bob serve [--addr :8443] [--ttl SECONDS] [-D] [--log FILE]` | Unlock + run the mTLS oracle (`-D` detaches into the background) |
 | `bob rotate-master-password [--keep-key]` | New password + a fresh K version (lazy rewrap); `--keep-key` retains the v2.3 behavior (password only, no new K). See "Master key rotation" below. |

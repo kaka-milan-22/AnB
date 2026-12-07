@@ -1,6 +1,6 @@
 module github.com/kaka-milan-22/AnB/v3
 
-go 1.26.3
+go 1.27.4
 
 require (
 	golang.org/x/crypto v0.52.0

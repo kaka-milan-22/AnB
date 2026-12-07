@@ -11,9 +11,7 @@ package main
 
 import (
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/hex"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"os"
@@ -184,6 +182,7 @@ func cmdInit(args []string) error {
 	fs := newFlags("init")
 	dir := fs.String("dir", "", "state dir")
 	hosts := fs.String("host", "localhost,127.0.0.1", "comma-separated server hostnames/IPs (SANs)")
+	certOnly := fs.Bool("server-cert-only", false, "issue only the server certificate and key, preserving the master key")
 	force := fs.Bool("force", false, "overwrite an existing master key / server cert")
 	parse(fs, args)
 
@@ -191,8 +190,8 @@ func cmdInit(args []string) error {
 	if !exists(d, "ca.key") {
 		return fmt.Errorf("no CA in %s — run `bob ca init` first", d)
 	}
-	if exists(d, "envelope.json") && !*force {
-		return fmt.Errorf("master key already initialized in %s (use --force)", d)
+	if !*certOnly && !*force && exists(d, "envelope.json") {
+		return fmt.Errorf("master key already initialized in %s (use --server-cert-only to renew the server certificate, or --force to replace the master key)", d)
 	}
 
 	caCertPEM, _ := readFile(d, "ca.crt")
@@ -200,6 +199,18 @@ func cmdInit(args []string) error {
 	authority, err := ca.LoadCA(caCertPEM, caKeyPEM)
 	if err != nil {
 		return err
+	}
+
+	hostList := splitCSV(*hosts)
+	if len(hostList) == 0 {
+		return fmt.Errorf("at least one --host SAN is required")
+	}
+	if *certOnly {
+		if err := writeServerPair(d, authority, hostList); err != nil {
+			return err
+		}
+		fmt.Printf("✓ Server cert minted for %v\n", hostList)
+		return nil
 	}
 
 	// Master password from a TTY (interactive, the norm) or $ANB_BOB_PASSWORD
@@ -247,15 +258,7 @@ func cmdInit(args []string) error {
 		return err
 	}
 
-	hostList := splitCSV(*hosts)
-	srvCert, srvKey, err := authority.IssueServer(hostList, 825*24*time.Hour)
-	if err != nil {
-		return err
-	}
-	if err := writeFile(d, "server.crt", srvCert, 0o644); err != nil {
-		return err
-	}
-	if err := writeFile(d, "server.key", srvKey, 0o600); err != nil {
+	if err := writeServerPair(d, authority, hostList); err != nil {
 		return err
 	}
 	if err := writeFile(d, "authz.json.example", []byte(authzExampleJSON), 0o644); err != nil {
@@ -265,6 +268,17 @@ func cmdInit(args []string) error {
 	fmt.Println("✓ Wrote authz.json.example — copy to authz.json and edit before serving")
 	fmt.Println("  (without authz.json, `bob serve` refuses to start; pass --insecure-allow-all for local/dev)")
 	return nil
+}
+
+func writeServerPair(d string, authority *ca.CA, hostList []string) error {
+	srvCert, srvKey, err := authority.IssueServer(hostList, 825*24*time.Hour)
+	if err != nil {
+		return err
+	}
+	if err := writeFile(d, "server.crt", srvCert, 0o644); err != nil {
+		return err
+	}
+	return writeFile(d, "server.key", srvKey, 0o600)
 }
 
 // --- bob sign-csr ---
@@ -298,19 +312,9 @@ func cmdSignCSR(args []string) error {
 	// invalid signature; the operator would see the fake identity, confirm,
 	// and have already transmitted the pairing code OOB by the time the later
 	// SignCSR{,WithPairing} call rejected the bad signature.
-	blk, _ := pem.Decode(csrPEM)
-	if blk == nil || blk.Type != "CERTIFICATE REQUEST" {
-		return fmt.Errorf("not a PEM CSR: %s", rest[0])
-	}
-	csr, err := x509.ParseCertificateRequest(blk.Bytes)
+	csr, err := ca.ParseAndValidateCSR(csrPEM)
 	if err != nil {
-		return fmt.Errorf("parse CSR: %w", err)
-	}
-	if err := csr.CheckSignature(); err != nil {
-		return fmt.Errorf("CSR signature invalid: %w", err)
-	}
-	if csr.Subject.CommonName == "" {
-		return fmt.Errorf("CSR has empty CommonName")
+		return err
 	}
 	fp := sha256.Sum256(csr.RawSubjectPublicKeyInfo)
 	fpHex := hex.EncodeToString(fp[:])

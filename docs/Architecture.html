@@ -310,7 +310,7 @@
     <div class="grid cols-3">
       <div class="card feat"><h3>crypto</h3><p>AES-256-GCM (<code>iv:tag:ct</code>) + Argon2id key-wrap. The auditable core.</p></div>
       <div class="card feat"><h3>keystore</h3><p>Bob's in-memory key holder: mlock, idle TTL, zeroize, process hardening.</p></div>
-      <div class="card feat"><h3>ca</h3><p>Private CA: generate, issue server/client certs, sign CSRs (ed25519).</p></div>
+      <div class="card feat"><h3>ca</h3><p>Private CA: generate, issue server/client certs, sign CSRs (ML-DSA-65).</p></div>
       <div class="card feat"><h3>mtls</h3><p><code>tls.Config</code> for both ends — require &amp; verify client certs.</p></div>
       <div class="card feat"><h3>proto</h3><p>Newline-JSON wire protocol: encrypt / decrypt / decryptMany / status.</p></div>
       <div class="card feat"><h3>server</h3><p>Bob's oracle: identity from cert, authorize, audit, crypto.</p></div>

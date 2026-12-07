@@ -700,6 +700,9 @@ func cmdInstallCert(args []string) error {
 	if err != nil {
 		return fmt.Errorf("parse cert: %w", err)
 	}
+	if err := ca.CheckCertificate(cert); err != nil {
+		return err
+	}
 	fp := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
 	fmt.Fprintf(os.Stderr, "→ Cert identity:  %s\n", cert.Subject.CommonName)
 	fmt.Fprintf(os.Stderr, "→ Cert pubkey fp: %s\n", hex.EncodeToString(fp[:]))

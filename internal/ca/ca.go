@@ -4,12 +4,11 @@
 // Alice's client cert (`bob sign-csr`). Both ends trust only this CA, and a
 // client cert's CommonName is the identity Bob authorizes against.
 //
-// All keys are ed25519 (small, modern, no curve parameters); certs are short
-// PEM blobs. This mirrors how Kubernetes uses a cluster CA + client certs.
+// All CA and endpoint keys use ML-DSA-65.
 package ca
 
 import (
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -30,7 +29,7 @@ const (
 // CA is a loaded certificate authority capable of issuing leaf certificates.
 type CA struct {
 	Cert    *x509.Certificate
-	Key     ed25519.PrivateKey
+	Key     *mldsa.PrivateKey
 	CertPEM []byte // the CA cert, for distribution as the trust anchor
 }
 
@@ -40,7 +39,7 @@ func serial() (*big.Int, error) {
 
 // NewCA generates a fresh self-signed CA valid for the given duration.
 func NewCA(commonName string, ttl time.Duration) (*CA, error) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +57,7 @@ func NewCA(commonName string, ttl time.Duration) (*CA, error) {
 		IsCA:                  true,
 		MaxPathLenZero:        true,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, priv)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, priv.PublicKey(), priv)
 	if err != nil {
 		return nil, err
 	}
@@ -82,11 +81,23 @@ func LoadCA(certPEM, keyPEM []byte) (*CA, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ca key: %w", err)
 	}
+	if err := CheckCertificate(cert); err != nil {
+		return nil, err
+	}
+	if !key.PublicKey().Equal(cert.PublicKey) {
+		return nil, errors.New("CA certificate and private key do not match")
+	}
+	if err := cert.CheckSignatureFrom(cert); err != nil {
+		return nil, fmt.Errorf("invalid self-signed CA: %w", err)
+	}
 	return &CA{Cert: cert, Key: key, CertPEM: certPEM}, nil
 }
 
 // IssueServer mints a server-auth cert for the given hostnames/IPs.
 func (c *CA) IssueServer(hosts []string, ttl time.Duration) (certPEM, keyPEM []byte, err error) {
+	if len(hosts) == 0 {
+		return nil, nil, errors.New("at least one server SAN is required")
+	}
 	return c.issueLeaf(hosts[0], hosts, x509.ExtKeyUsageServerAuth, ttl)
 }
 
@@ -96,11 +107,11 @@ func (c *CA) IssueClient(identity string, ttl time.Duration) (certPEM, keyPEM []
 }
 
 func (c *CA) issueLeaf(cn string, hosts []string, eku x509.ExtKeyUsage, ttl time.Duration) ([]byte, []byte, error) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		return nil, nil, err
 	}
-	der, err := c.sign(cn, hosts, pub, eku, ttl, nil)
+	der, err := c.sign(cn, hosts, priv.PublicKey(), eku, ttl, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -114,11 +125,10 @@ func (c *CA) issueLeaf(cn string, hosts []string, eku x509.ExtKeyUsage, ttl time
 // GenerateCSR (Alice side) makes a keypair + CSR for the given identity. Alice
 // keeps keyPEM private (0600) and sends csrPEM to Bob for signing.
 func GenerateCSR(identity string) (csrPEM, keyPEM []byte, err error) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		return nil, nil, err
 	}
-	_ = pub
 	tmpl := &x509.CertificateRequest{Subject: pkix.Name{CommonName: identity}}
 	der, err := x509.CreateCertificateRequest(rand.Reader, tmpl, priv)
 	if err != nil {
@@ -131,9 +141,9 @@ func GenerateCSR(identity string) (csrPEM, keyPEM []byte, err error) {
 	return encode(pemCSR, der), keyPEM, nil
 }
 
-// parseAndValidateCSR decodes a PEM CSR, verifies its self-signature, and
+// ParseAndValidateCSR decodes a PEM CSR, verifies its self-signature, and
 // requires a non-empty CommonName. Shared by SignCSR and SignCSRWithPairing.
-func parseAndValidateCSR(csrPEM []byte) (*x509.CertificateRequest, error) {
+func ParseAndValidateCSR(csrPEM []byte) (*x509.CertificateRequest, error) {
 	blk, _ := pem.Decode(csrPEM)
 	if blk == nil || blk.Type != pemCSR {
 		return nil, errors.New("not a PEM CSR")
@@ -145,6 +155,9 @@ func parseAndValidateCSR(csrPEM []byte) (*x509.CertificateRequest, error) {
 	if err := csr.CheckSignature(); err != nil {
 		return nil, fmt.Errorf("csr signature: %w", err)
 	}
+	if !isMLDSA65(csr.PublicKey) || csr.SignatureAlgorithm != x509.MLDSA65 {
+		return nil, errors.New("CSR must use ML-DSA-65")
+	}
 	if csr.Subject.CommonName == "" {
 		return nil, errors.New("csr has empty CommonName (identity)")
 	}
@@ -155,7 +168,7 @@ func parseAndValidateCSR(csrPEM []byte) (*x509.CertificateRequest, error) {
 // using the CSR's public key and CommonName. The operator reviews the CN
 // out-of-band before running this — that human check is the enrollment gate.
 func (c *CA) SignCSR(csrPEM []byte, ttl time.Duration) (certPEM []byte, identity string, err error) {
-	csr, err := parseAndValidateCSR(csrPEM)
+	csr, err := ParseAndValidateCSR(csrPEM)
 	if err != nil {
 		return nil, "", err
 	}
@@ -171,7 +184,7 @@ func (c *CA) SignCSR(csrPEM []byte, ttl time.Duration) (certPEM []byte, identity
 // CSR's public key BEFORE calling, so the extension is committed by Bob's
 // signature on the cert as a whole.
 func (c *CA) SignCSRWithPairing(csrPEM []byte, ttl time.Duration, pairing Pairing) (certPEM []byte, identity string, err error) {
-	csr, err := parseAndValidateCSR(csrPEM)
+	csr, err := ParseAndValidateCSR(csrPEM)
 	if err != nil {
 		return nil, "", err
 	}
@@ -217,7 +230,7 @@ func encode(typ string, der []byte) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: typ, Bytes: der})
 }
 
-func marshalKey(priv ed25519.PrivateKey) ([]byte, error) {
+func marshalKey(priv *mldsa.PrivateKey) ([]byte, error) {
 	der, err := x509.MarshalPKCS8PrivateKey(priv)
 	if err != nil {
 		return nil, err
@@ -233,18 +246,31 @@ func parseCert(p []byte) (*x509.Certificate, error) {
 	return x509.ParseCertificate(blk.Bytes)
 }
 
-func parseKey(p []byte) (ed25519.PrivateKey, error) {
+func parseKey(p []byte) (*mldsa.PrivateKey, error) {
 	blk, _ := pem.Decode(p)
-	if blk == nil {
+	if blk == nil || blk.Type != pemKey {
 		return nil, errors.New("not a PEM key")
 	}
 	k, err := x509.ParsePKCS8PrivateKey(blk.Bytes)
 	if err != nil {
 		return nil, err
 	}
-	ed, ok := k.(ed25519.PrivateKey)
-	if !ok {
-		return nil, errors.New("key is not ed25519")
+	key, ok := k.(*mldsa.PrivateKey)
+	if !ok || key.PublicKey().Parameters() != mldsa.MLDSA65() {
+		return nil, errors.New("private key must use ML-DSA-65")
 	}
-	return ed, nil
+	return key, nil
+}
+
+func isMLDSA65(pub any) bool {
+	key, ok := pub.(*mldsa.PublicKey)
+	return ok && key.Parameters() == mldsa.MLDSA65()
+}
+
+// CheckCertificate enforces the AnB public-key and signature algorithm policy.
+func CheckCertificate(cert *x509.Certificate) error {
+	if !isMLDSA65(cert.PublicKey) || cert.SignatureAlgorithm != x509.MLDSA65 {
+		return fmt.Errorf("certificate %q must use ML-DSA-65 for its public key and signature", cert.Subject.CommonName)
+	}
+	return nil
 }

@@ -1,8 +1,14 @@
 package mtls_test
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/tls"
-	"errors"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
+	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,45 +16,49 @@ import (
 	"github.com/kaka-milan-22/AnB/v3/internal/mtls"
 )
 
-// startServer returns the listener addr and a channel delivering the verified
-// client CommonName (or an error) from the first accepted connection.
-func startServer(t *testing.T, sc *tls.Config) (string, <-chan string, <-chan error) {
-	t.Helper()
-	ln, err := tls.Listen("tcp", "127.0.0.1:0", sc)
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	t.Cleanup(func() { ln.Close() })
-	cn := make(chan string, 1)
-	errc := make(chan error, 1)
-	go func() {
-		conn, err := ln.Accept()
-		if err != nil {
-			errc <- err
-			return
-		}
-		defer conn.Close()
-		tc := conn.(*tls.Conn)
-		if err := tc.Handshake(); err != nil {
-			errc <- err
-			return
-		}
-		st := tc.ConnectionState()
-		if len(st.PeerCertificates) == 0 {
-			errc <- errors.New("no peer cert")
-			return
-		}
-		cn <- st.PeerCertificates[0].Subject.CommonName
-	}()
-	return ln.Addr().String(), cn, errc
+type handshakeResult struct {
+	state tls.ConnectionState
+	err   error
 }
 
-func TestMutualHandshakeCarriesIdentity(t *testing.T) {
-	authority, err := ca.NewCA("AnB-ca", time.Hour)
+// Record each endpoint separately: TLS 1.3 Dial can succeed before Bob
+// finishes verifying the client's certificate.
+func handshake(t *testing.T, sc, cc *tls.Config) (server, client handshakeResult) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	srvCert, srvKey, err := authority.IssueServer([]string{"localhost", "127.0.0.1"}, time.Hour)
+	defer ln.Close()
+	result := make(chan handshakeResult, 1)
+	deadline := time.Now().Add(5 * time.Second)
+	go func() {
+		raw, err := ln.Accept()
+		if err != nil {
+			result <- handshakeResult{err: err}
+			return
+		}
+		defer raw.Close()
+		raw.SetDeadline(deadline)
+		conn := tls.Server(raw, sc)
+		err = conn.Handshake()
+		result <- handshakeResult{conn.ConnectionState(), err}
+	}()
+	conn, err := tls.DialWithDialer(&net.Dialer{Deadline: deadline}, "tcp", ln.Addr().String(), cc)
+	client.err = err
+	if err == nil {
+		client.state = conn.ConnectionState()
+		conn.Close()
+	}
+	return <-result, client
+}
+
+func TestHandshakePolicy(t *testing.T) {
+	authority, err := ca.NewCA("private-ca", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvCert, srvKey, err := authority.IssueServer([]string{"localhost"}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,61 +66,105 @@ func TestMutualHandshakeCarriesIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sc, err := mtls.ServerConfig(srvCert, srvKey, authority.CertPEM)
+	bob, err := mtls.ServerConfig(srvCert, srvKey, authority.CertPEM)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cc, err := mtls.ClientConfig(cliCert, cliKey, authority.CertPEM, "localhost")
+	alice, err := mtls.ClientConfig(cliCert, cliKey, authority.CertPEM, "localhost")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	addr, cnCh, errc := startServer(t, sc)
-	conn, err := tls.Dial("tcp", addr, cc)
-	if err != nil {
-		t.Fatalf("client dial: %v", err)
-	}
-	conn.Close()
-
-	select {
-	case cn := <-cnCh:
-		if cn != "alice-1" {
-			t.Fatalf("server saw identity %q, want alice-1", cn)
+	t.Run("both endpoints", func(t *testing.T) {
+		server, client := handshake(t, bob, alice)
+		for _, r := range []handshakeResult{server, client} {
+			if r.err != nil {
+				t.Fatal(r.err)
+			}
+			if r.state.Version != tls.VersionTLS13 || r.state.CurveID != tls.X25519MLKEM768 {
+				t.Fatalf("version %x, curve %v", r.state.Version, r.state.CurveID)
+			}
 		}
-	case err := <-errc:
-		t.Fatalf("server handshake: %v", err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("handshake timeout")
+		if cn := server.state.VerifiedChains[0][0].Subject.CommonName; cn != "alice-1" {
+			t.Fatalf("verified CN %q", cn)
+		}
+	})
+	// This legacy leaf has the correct SAN, both EKUs and a valid ML-DSA-65
+	// issuer signature. Use it directly in the simulated peer's tls.Config.
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestRejectsForeignClientCert(t *testing.T) {
-	authority, _ := ca.NewCA("real-ca", time.Hour)
-	srvCert, srvKey, _ := authority.IssueServer([]string{"localhost"}, time.Hour)
-	sc, _ := mtls.ServerConfig(srvCert, srvKey, authority.CertPEM)
-
-	foreign, _ := ca.NewCA("evil-ca", time.Hour)
-	fCert, fKey, _ := foreign.IssueClient("mallory", time.Hour)
-	// Client trusts the real CA for the server, but presents a foreign client cert.
-	cc, _ := mtls.ClientConfig(fCert, fKey, authority.CertPEM, "localhost")
-
-	addr, cnCh, errc := startServer(t, sc)
-	// Under TLS 1.3 the client's Dial can return before the server validates the
-	// client cert; force I/O so any rejection alert surfaces, then assert the
-	// server (the authority on client-cert verification) refused the handshake.
-	if conn, err := tls.Dial("tcp", addr, cc); err == nil {
-		conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-		var b [1]byte
-		_, _ = conn.Read(b[:])
-		conn.Close()
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "legacy"},
+		DNSNames:     []string{"localhost"},
+		NotBefore:    time.Now().Add(-time.Minute),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
 	}
-	select {
-	case cn := <-cnCh:
-		t.Fatalf("server accepted foreign client identity %q; should have rejected", cn)
-	case <-errc:
-		// expected: server rejected the untrusted client cert
-	case <-time.After(5 * time.Second):
-		t.Fatal("timeout waiting for server to reject foreign client cert")
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, authority.Cert, pub, authority.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}
+	oldDER, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldLeaf, err := x509.ParseCertificate(oldDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldRoots := x509.NewCertPool()
+	oldRoots.AddCert(oldLeaf)
+	foreign, err := ca.NewCA("foreign-ca", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignCert, foreignKey, err := foreign.IssueClient("foreign", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignPair, err := tls.X509KeyPair(foreignCert, foreignKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name        string
+		change      func(*tls.Config, *tls.Config)
+		checkClient bool
+		want        string
+	}{
+		{"traditional client KEX", func(_, cc *tls.Config) { cc.CurvePreferences = []tls.CurveID{tls.X25519} }, false, "key exchange"},
+		{"traditional server KEX", func(sc, _ *tls.Config) { sc.CurvePreferences = []tls.CurveID{tls.X25519} }, false, "key exchange"},
+		{"missing client certificate", func(_, cc *tls.Config) { cc.Certificates = nil }, false, "didn't provide a certificate"},
+		{"wrong SAN", func(_, cc *tls.Config) { cc.ServerName = "wrong.invalid" }, true, "wrong.invalid"},
+		{"foreign CA", func(_, cc *tls.Config) {
+			cc.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return &foreignPair, nil }
+		}, false, "unknown authority"},
+		{"old Ed25519 certificate even when trusted", func(sc, cc *tls.Config) {
+			sc.Certificates = []tls.Certificate{{Certificate: [][]byte{oldDER}, PrivateKey: key}}
+			cc.RootCAs = oldRoots
+		}, true, "must use ML-DSA-65"},
+		{"Ed25519 server signed by private CA", func(sc, _ *tls.Config) { sc.Certificates = legacy }, true, "must use ML-DSA-65"},
+		{"Ed25519 client signed by private CA", func(_, cc *tls.Config) { cc.Certificates = legacy }, false, "must use ML-DSA-65"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sc, cc := bob.Clone(), alice.Clone()
+			tc.change(sc, cc)
+			server, client := handshake(t, sc, cc)
+			err := server.err
+			if tc.checkClient {
+				err = client.err
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("server %v, client %v; want %q", server.err, client.err, tc.want)
+			}
+		})
 	}
 }
 
