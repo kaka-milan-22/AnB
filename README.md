@@ -611,7 +611,7 @@ export ANB_AGE_RECIPIENT=age1...         # public key — safe in env/cron
 anb-vault.sh backup both                 # → ~/anb-backups/anb-{alice,bob}-<UTC>.age, keeps newest 10
 anb-vault.sh backup bob -k 30            # bob only, keep 30
 anb-vault.sh list
-anb-vault.sh verify ~/anb-backups/anb-bob-<ts>.age -i ~/anb-age-key.txt
+scripts/anb-vault.sh verify "$archive" -i ~/anb-age-key.txt
 ```
 
 Output goes to `${ANB_BACKUP_DIR:-~/anb-backups}` (mode 700), files are 0600,
@@ -630,7 +630,8 @@ the local archives.
 
 `anb-vault.sh decrypt <file.age>` verifies the SHA-256 manifest and prints the
 absolute path to a new private directory beside the archive. The extracted
-state includes `MANIFEST.txt`. Use `-i IDENTITY` to override
+state includes `MANIFEST.txt` with the file checksums and, for newer backups,
+the age CLI version used for encryption. Use `-i IDENTITY` to override
 `ANB_AGE_IDENTITY`. Use `restore` when you want to install state for Alice or Bob.
 
 ### Restore checks and rollback
@@ -650,13 +651,14 @@ state includes `MANIFEST.txt`. Use `-i IDENTITY` to override
 
 ```sh
 export ANB_AGE_IDENTITY=~/anb-age-key.txt        # private key, to decrypt
-export ANB_BOB_PASSWORD=...                       # optional; else prompted on TTY at restart
+
+# Bob prompts for the master password on the terminal when restarting.
 
 # bob: verify → snapshot current → stop daemon → swap → restart → alice status
-anb-vault.sh restore bob ~/anb-backups/anb-bob-<ts>.age
+scripts/anb-vault.sh restore bob "$archive"
 
-# dry-run a restore into a temp dir without touching the live env or daemon:
-anb-vault.sh restore bob ~/anb-backups/anb-bob-<ts>.age -d /tmp/rt/bob --no-restart
+# Install an offline copy into a fresh directory for inspection:
+scripts/anb-vault.sh restore bob "$archive" -d /tmp/rt/bob --no-restart
 ```
 
 `--addr` (default `127.0.0.1:8443`, or `$ANB_BOB_ADDR`) sets Bob's listener.
@@ -668,15 +670,44 @@ after restoration. `--force` skips the interactive confirmation.
 > confirmed `alice status` reports `unlocked`, delete those `.bak` dirs so
 > plaintext key copies don't linger.
 
-### Sibling: dotfiles backup
+### Single-file backup
 
-`scripts/dotfiles-backup.sh` applies the same age-tarball model to your
-dotfiles + Claude skills: `scan` flags secret-format content / key files before
-packing, `backup` does tar (junk excluded) → age-encrypt → 0600 with retention
-and optional `rclone --upload`, `restore` decrypts to a fresh dir (never
-clobbers `$HOME`). Unlike a dotfiles *manager* (chezmoi et al.) it produces one
-encrypted blob — ciphertext at rest wherever you store it. Run
-`scripts/dotfiles-backup.sh -h`.
+Run `scripts/backup_pass.sh` (or `scripts/backup_pass.sh backup`) to encrypt
+`~/.ssh/xc_pass_key.keyx` with `ANB_AGE_RECIPIENT` and upload it to
+`gdrive:macbookpro`. The script removes its local temporary archive on exit.
+It retains the latest 10 remote versions across the current `.tar.age` and
+legacy `.age` formats. Current archives contain the file and a `MANIFEST.txt`
+with the age CLI version and UTC creation time.
+
+To recover a downloaded archive, pass its local path to `restore`. It uses
+`ANB_AGE_IDENTITY` or an explicit `-i IDENTITY`, accepts both formats, and
+prints the full path to the recovered file (mode 0600) in a fresh private
+directory beside the archive.
+
+```sh
+scripts/backup_pass.sh restore "$archive"
+```
+
+### Dotfiles backup
+
+`scripts/dotfiles-backup.sh` backs up selected shell, Git, Claude and Codex
+configuration and skills. Run `scan` to review the configured paths and
+credential-pattern findings. The `backup` command also scans before packing.
+It stores encrypted archives in `~/dotfiles-backups` and uploads them to
+`gdrive:dotfiles-backup`, keeping seven versions in each location by default.
+Use `-k N` to change retention, `--upload REMOTE` to choose another destination,
+or `--no-upload` for a local backup. An upload failure leaves the local archive
+available and emits a warning.
+
+```sh
+scripts/dotfiles-backup.sh backup
+scripts/dotfiles-backup.sh list
+scripts/dotfiles-backup.sh restore "$archive" -C ./restored-dotfiles
+```
+
+Set `archive` to the downloaded or local archive path before running a restore
+example. Dotfiles restore creates a new directory containing the saved files
+and `MANIFEST.txt`, which records the age CLI version and UTC creation time.
 
 ---
 
