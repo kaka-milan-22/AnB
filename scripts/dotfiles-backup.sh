@@ -219,25 +219,30 @@ cmd_backup() {
   fi
 
   paths=$(present_paths); [ -n "$paths" ] || die "nothing to back up"
-  out="$outdir/dotfiles-$(now_ts).age"
-  archive_tmp=$(mktemp "$outdir/.dotfiles-archive.XXXXXX") || die "cannot create temporary archive"
-  age_tmp=""
-  trap 'rm -f "${archive_tmp:-}" "${age_tmp:-}"' 0
+  timestamp=$(now_ts)
+  out="$outdir/dotfiles-$timestamp.age"
+  workdir=$(mktemp -d "$outdir/.dotfiles-backup.XXXXXX") || die "cannot create temporary directory"
+  trap 'rm -rf -- "$workdir"' 0
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  age_tmp=$(mktemp "$outdir/.dotfiles-encrypted.XXXXXX") || die "cannot create temporary encrypted file"
+  archive_tmp="$workdir/archive.tar"
+  age_tmp="$workdir/archive.age"
+  age_version=$(age --version) || die "could not determine age version"
+  printf 'age-version: %s\ncreated-utc: %s\n' "$age_version" "$timestamp" > "$workdir/MANIFEST.txt"
 
   # Build and validate the tar first. A pipeline cannot reliably detect tar
   # failure under POSIX sh because it has no pipefail.
   # shellcheck disable=SC2086
-  ( cd "$HOME" && tar -cf "$archive_tmp" $TAR_EXCLUDES $paths ) || die "archive creation failed"
+  ( cd "$HOME" && tar -cf "$archive_tmp" $TAR_EXCLUDES $paths -C "$workdir" MANIFEST.txt ) ||
+    die "archive creation failed"
   [ -s "$archive_tmp" ] || die "tar produced an empty archive"
   age "$@" "$archive_tmp" > "$age_tmp" || die "encryption failed"
   [ -s "$age_tmp" ] || die "age produced empty output"
-  rm -f "$archive_tmp"; archive_tmp=""
-  mv "$age_tmp" "$out"; age_tmp=""
+  rm -f "$archive_tmp"
+  mv "$age_tmp" "$out"
   chmod 600 "$out"
+  rm -rf -- "$workdir"
   trap - 0 HUP INT TERM
   ok "backup → $out ($(wc -c <"$out" | tr -d ' ') bytes)"
   prune_old "$outdir" "$keep"

@@ -573,15 +573,17 @@ All randomness comes from `crypto/rand`.
 
 `scripts/anb-vault.sh` is the full backup/restore tool for both sides' state.
 It packs the *entire* state directory (minus volatile `*.log`/`*.pid`/`*.sock`/
-`*.lock`), embeds a SHA-256 `MANIFEST.txt` for content-integrity, encrypts with
-[age](https://filippo.io/age), keeps timestamped versions, and restores
-atomically — always snapshotting the current config first. For `bob` it also
-stops the daemon before swapping state, restarts it, and confirms the
-round-trip with `alice status`.
+`*.lock`), embeds a SHA-256 `MANIFEST.txt` for content-integrity, and encrypts
+timestamped archives with [age](https://filippo.io/age). With `backup both`,
+both state directories must exist and Alice's ciphertext key versions must be
+present in Bob's envelope before the archives are published.
 
 ```
 anb-vault.sh backup  <alice|bob|both> [-o DIR] [-r RECIP | -R FILE | -p] [-k N] [--armor]
-anb-vault.sh restore <alice|bob>  <file.age> [-d STATE_DIR] [-i IDENTITY] [--addr H:P] [--no-restart] [--force]
+                                [--upload REMOTE | --no-upload]
+anb-vault.sh restore <alice|bob>  <file.age> [-d STATE_DIR] [-i IDENTITY] [--addr H:P]
+                                 [--alice-dir DIR] [--ttl SEC] [--log FILE] [--no-restart] [--force]
+anb-vault.sh decrypt <file.age> [-i IDENTITY]
 anb-vault.sh verify  <file.age> [-i IDENTITY]
 anb-vault.sh list    [-o DIR]
 ```
@@ -613,16 +615,38 @@ anb-vault.sh verify ~/anb-backups/anb-bob-<ts>.age -i ~/anb-age-key.txt
 ```
 
 Output goes to `${ANB_BACKUP_DIR:-~/anb-backups}` (mode 700), files are 0600,
-named `anb-<side>-<UTCtimestamp>.age`. Retention (`-k`, default 10) prunes only
-regular backups per side; `prerestore` snapshots are never auto-pruned.
+named `anb-<side>-<UTCtimestamp>.age`. The script uses `rclone` to upload the
+encrypted archives to the configured Google Drive folder `gdrive:macbookpro`.
+Use `ANB_BACKUP_REMOTE` or `--upload REMOTE` to change the destination, or
+`--no-upload` for local-only backups.
 
-### Restore is safe by construction
+Retention keeps the newest 10 regular backups per side in each location.
+Pass `-k 0` to disable pruning. Expired Google Drive backups go to Drive trash.
+The script preserves `prerestore` snapshots and starts retention only after
+all uploads succeed. An upload failure returns a nonzero status and preserves
+the local archives.
 
-1. The incoming archive is **verified first** (decrypt + manifest). A bad
-   archive aborts with your live config untouched.
-2. The current state is **snapshotted** to a `prerestore` age archive.
-3. The swap is **atomic**: old dir → `<dir>.bak-<ts>`, new state moved in,
-   `*.key` re-chmod'd to 0600. The tool prints a one-line rollback command.
+### Decrypt a backup for inspection
+
+`anb-vault.sh decrypt <file.age>` verifies the SHA-256 manifest and prints the
+absolute path to a new private directory beside the archive. The extracted
+state includes `MANIFEST.txt`. Use `-i IDENTITY` to override
+`ANB_AGE_IDENTITY`. Use `restore` when you want to install state for Alice or Bob.
+
+### Restore checks and rollback
+
+1. Restore requires Bash, `jq`, the corresponding AnB CLI, and OpenSSL with
+   ML-DSA-65 support. It checks the archive integrity, role, required state
+   files, and certificate chain before replacing state. For pre-v3.6 credentials,
+   [reissue the mTLS certificates](#upgrade-an-existing-v350-vault) using the
+   old state in a separate directory.
+2. The script saves a `prerestore` archive when it has an age recipient or a
+   terminal. It moves existing state to `<dir>.bak-<ts>` and moves it back if
+   installing the verified directory fails.
+3. When restarting Bob, the script checks the selected Alice profile's endpoint
+   and key versions first and requires `alice status --json` to confirm a
+   reachable, unlocked Bob after startup. A restart or health-check failure
+   exits nonzero and reports the path to the previous state when available.
 
 ```sh
 export ANB_AGE_IDENTITY=~/anb-age-key.txt        # private key, to decrypt
@@ -635,9 +659,10 @@ anb-vault.sh restore bob ~/anb-backups/anb-bob-<ts>.age
 anb-vault.sh restore bob ~/anb-backups/anb-bob-<ts>.age -d /tmp/rt/bob --no-restart
 ```
 
-`--addr` (default `127.0.0.1:8443`, or `$ANB_BOB_ADDR`) is the address used to
-restart bob; `--no-restart` skips the restart + status check; `--force` skips
-the interactive confirm.
+`--addr` (default `127.0.0.1:8443`, or `$ANB_BOB_ADDR`) sets Bob's listener.
+`--alice-dir` selects the Alice profile for the health check. Pass `--ttl` and
+`--log` to preserve custom serve settings. `--no-restart` leaves Bob stopped
+after restoration. `--force` skips the interactive confirmation.
 
 > Restoring `bob` writes plaintext private keys to `<dir>.bak-<ts>`. Once you've
 > confirmed `alice status` reports `unlocked`, delete those `.bak` dirs so
