@@ -140,6 +140,12 @@ func TestHandshakePolicy(t *testing.T) {
 	}{
 		{"traditional client KEX", func(_, cc *tls.Config) { cc.CurvePreferences = []tls.CurveID{tls.X25519} }, false, "key exchange"},
 		{"traditional server KEX", func(sc, _ *tls.Config) { sc.CurvePreferences = []tls.CurveID{tls.X25519} }, false, "key exchange"},
+		{"expired peer", func(sc, _ *tls.Config) { sc.Time = func() time.Time { return time.Now().Add(2 * time.Hour) } }, false, "expired"},
+		{"retired client trust anchor", func(sc, cc *tls.Config) {
+			sc.ClientCAs = x509.NewCertPool()
+			sc.ClientCAs.AddCert(foreign.Cert)
+			cc.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return &cc.Certificates[0], nil }
+		}, false, "unknown authority"},
 		{"missing client certificate", func(_, cc *tls.Config) { cc.Certificates = nil }, false, "didn't provide a certificate"},
 		{"wrong SAN", func(_, cc *tls.Config) { cc.ServerName = "wrong.invalid" }, true, "wrong.invalid"},
 		{"foreign CA", func(_, cc *tls.Config) {

@@ -100,13 +100,25 @@ func Wrap(masterKey []byte, password string) (*Envelope, error) {
 
 // Unwrap reverses Wrap. A GCM auth failure surfaces as ErrBadPassword.
 func Unwrap(env *Envelope, password string) ([]byte, error) {
+	if env == nil || (env.KDF != "" && env.KDF != "argon2id") ||
+		len(env.Salt) != base64.StdEncoding.EncodedLen(saltLen) ||
+		len(env.IV) != 2*gcmNonceLen || len(env.Tag) != 2*gcmTagLen || len(env.Wrapped) != 2*MasterKeyLen {
+		return nil, errors.New("malformed key envelope")
+	}
 	salt, err := base64.StdEncoding.DecodeString(env.Salt)
 	if err != nil {
 		return nil, fmt.Errorf("bad salt: %w", err)
 	}
+	if len(salt) != saltLen {
+		return nil, errors.New("invalid salt length")
+	}
 	p := env.Params
-	if p.M == 0 || p.T == 0 || p.P == 0 {
+	if p == (Params{}) {
 		p = DefaultParams()
+	}
+	// Legacy envelopes can omit the costs. Bound explicit costs before Argon2 allocates.
+	if p.P < 1 || p.P > 16 || p.T < 1 || p.T > 10 || p.M < 8*uint32(p.P) || p.M > 256*1024 {
+		return nil, errors.New("unsupported Argon2id cost parameters")
 	}
 	kek := DeriveKEK(password, salt, p)
 	defer Wipe(kek)

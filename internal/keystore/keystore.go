@@ -35,8 +35,8 @@ var (
 // for concurrent use.
 type Store struct {
 	mu        sync.Mutex
-	keys      map[int][]byte // version → raw 32-byte K (mlock'd)
-	current   int            // which version Encrypt uses; 0 = locked
+	keys      map[int]heldKey // version → raw 32-byte K (mlock'd)
+	current   int             // which version Encrypt uses; 0 = locked
 	ttl       time.Duration
 	expiresAt time.Time
 	timer     *time.Timer
@@ -64,7 +64,7 @@ func (s *Store) Hold(key []byte, ttl time.Duration) {
 // underlying byte array; the daemon then encrypted/decrypted under an
 // all-zero AES-256 key with no warning). After HoldMulti returns the
 // caller is free to Wipe its own buffers — the store's K is unaffected.
-func (s *Store) HoldMulti(keys map[int][]byte, current int, ttl time.Duration) {
+func (s *Store) HoldMulti(keys map[int][]byte, current int, ttl time.Duration) (allLocked bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.zeroizeLocked()
@@ -76,17 +76,18 @@ func (s *Store) HoldMulti(keys map[int][]byte, current int, ttl time.Duration) {
 		// in a half-initialized state.
 		return
 	}
-	owned := make(map[int][]byte, len(keys))
+	allLocked = true
+	owned := make(map[int]heldKey, len(keys))
 	for id, k := range keys {
-		c := make([]byte, len(k))
-		copy(c, k)
-		lockMemory(c)
-		owned[id] = c
+		key := holdKey(k)
+		owned[id] = key
+		allLocked = allLocked && key.locked
 	}
 	s.keys = owned
 	s.current = current
 	s.ttl = ttl
 	s.armLocked(false)
+	return allLocked
 }
 
 // AddKey installs an additional K under the given version and bumps
@@ -96,12 +97,12 @@ func (s *Store) AddKey(id int, key []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.keys == nil {
-		s.keys = make(map[int][]byte)
+		s.keys = make(map[int]heldKey)
 	}
-	c := make([]byte, len(key))
-	copy(c, key)
-	lockMemory(c)
-	s.keys[id] = c
+	if existing, ok := s.keys[id]; ok {
+		existing.release()
+	}
+	s.keys[id] = holdKey(key)
 	s.current = id
 	s.armLocked(false)
 }
@@ -118,8 +119,7 @@ func (s *Store) RemoveKey(id int) error {
 	if !ok {
 		return ErrUnknownVersion
 	}
-	crypto.Wipe(k)
-	unlockMemory(k)
+	k.release()
 	delete(s.keys, id)
 	return nil
 }
@@ -176,10 +176,10 @@ func (s *Store) Encrypt(name string, plaintext []byte) (string, error) {
 		return "", ErrLocked
 	}
 	k := s.keys[s.current]
-	if k == nil {
+	if k.data == nil {
 		return "", ErrLocked
 	}
-	raw, err := crypto.SealAAD(k, plaintext, []byte(name))
+	raw, err := crypto.SealAAD(k.data, plaintext, []byte(name))
 	if err != nil {
 		return "", err
 	}
@@ -215,7 +215,7 @@ func (s *Store) Decrypt(name string, packed string) (plaintext []byte, rewrapped
 	if !ok {
 		return nil, "", false, ErrUnknownVersion
 	}
-	pt, oerr := crypto.OpenAAD(k, raw, []byte(name))
+	pt, oerr := crypto.OpenAAD(k.data, raw, []byte(name))
 	if oerr != nil {
 		return nil, "", false, oerr
 	}
@@ -226,7 +226,7 @@ func (s *Store) Decrypt(name string, packed string) (plaintext []byte, rewrapped
 	// Rewrap under current K (with the same name-AAD) so the caller can migrate
 	// lazily across key-version bumps.
 	cur := s.keys[s.current]
-	sealed, serr := crypto.SealAAD(cur, pt, []byte(name))
+	sealed, serr := crypto.SealAAD(cur.data, pt, []byte(name))
 	if serr != nil {
 		// Plaintext is unsafe to return on the error path — a confused
 		// caller might log/return it instead of bailing cleanly. Wipe
@@ -257,8 +257,13 @@ func (s *Store) armLocked(_ bool) {
 	if s.timer != nil {
 		s.timer.Stop()
 	}
+	deadline := s.expiresAt
 	s.timer = time.AfterFunc(s.ttl, func() {
 		s.mu.Lock()
+		if s.timer == nil || !s.expiresAt.Equal(deadline) {
+			s.mu.Unlock()
+			return
+		}
 		had := s.current != 0
 		s.zeroizeLocked()
 		cb := s.onLock
@@ -276,8 +281,7 @@ func (s *Store) zeroizeLocked() {
 		s.timer = nil
 	}
 	for v, k := range s.keys {
-		crypto.Wipe(k)
-		unlockMemory(k)
+		k.release()
 		delete(s.keys, v)
 	}
 	s.keys = nil

@@ -11,6 +11,7 @@ import (
 	"sort"
 
 	"github.com/kaka-milan-22/AnB/v3/internal/keyname"
+	"github.com/kaka-milan-22/AnB/v3/internal/statefile"
 )
 
 const Version = 1
@@ -129,36 +130,7 @@ func (s *Store) WriteFile(name string, data []byte, mode os.FileMode) error {
 }
 
 func (s *Store) writeAtomic(path string, data []byte, mode os.FileMode) error {
-	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	// Manual open+write+fsync+close+rename, not os.WriteFile, so the
-	// bytes hit disk BEFORE rename — without fsync a crash between
-	// rename and the kernel's writeback would leave a zero-byte (or
-	// torn) file at `path` even though rename(2) itself is atomic on
-	// POSIX filesystems. APFS / ext4 / xfs / btrfs all guarantee
-	// rename atomicity but NOT that file contents are durable at the
-	// time of rename.
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, path)
+	return statefile.Write(path, data, mode)
 }
 
 func mustJSON(v any) []byte {

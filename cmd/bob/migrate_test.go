@@ -68,3 +68,21 @@ func TestMigrateAAD(t *testing.T) {
 		t.Fatalf("idempotent re-run: %v", err)
 	}
 }
+
+func TestStateWriterExclusion(t *testing.T) {
+	dir := t.TempDir()
+	first, err := lockState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second, err := lockState(dir); err == nil {
+		second.Close()
+		t.Fatal("concurrent writer admitted")
+	}
+	first.Close()
+	next, err := lockState(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.Close()
+}

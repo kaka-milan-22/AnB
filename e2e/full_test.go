@@ -725,3 +725,19 @@ func TestAliceKeyNamespaces(t *testing.T) {
 		t.Fatalf("remaining keys: %q", got)
 	}
 }
+
+func TestAliceExecLiteralRulePathsAndArguments(t *testing.T) {
+	h := newExecHarness(t)
+	h.seedAllowlist(t, aclrules.LiteralRule("/bin/echo", []string{"ok"}, nil, ""))
+	alias := filepath.Join(t.TempDir(), "echo")
+	if err := os.Symlink("/bin/echo", alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{alias, "ok"}, {"/bin/echo", "changed"}, {"/bin/sh", "-c", "true"}, {"echo", "ok"}} {
+		cmd := exec.Command(h.alicePath, append([]string{"exec", "--"}, args...)...)
+		cmd.Env = []string{"HOME=" + h.tmpDir, "PATH=/usr/bin:/bin", "ANB_ALICE_DIR=" + h.aliceDir}
+		if err := cmd.Run(); err == nil {
+			t.Fatalf("unexpected admission for %q", args[0])
+		}
+	}
+}

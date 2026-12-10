@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 #
 # anb-backup.sh — pack alice or bob state into an age-encrypted tarball.
 #
@@ -17,14 +17,15 @@
 #
 # Requires: age (filippo.io/age — `brew install age`), tar.
 
-set -eu
+set -euo pipefail
+umask 077
 
 side=${1:-}
 out=${2:-}
 
 case "$side" in
   alice)
-    files="vault.json client.key client.crt ca.crt config.json exec-allowlist.json"
+    files="vault.json client.key client.crt ca.crt config.json exec-allowlist.json exec-allowlist.rules"
     dir="${ANB_ALICE_DIR:-$HOME/.anb/alice}"
     ;;
   bob)
@@ -60,6 +61,7 @@ shift 2
 # authz.json — are optional and might not have been initialized).
 present=""
 for f in $files; do
+  [ ! -L "$dir/$f" ] || { echo "refusing linked state file" >&2; exit 1; }
   [ -f "$dir/$f" ] && present="$present $f"
 done
 [ -n "$present" ] || { echo "✗ nothing to back up in $dir" >&2; exit 1; }
@@ -67,9 +69,14 @@ done
 # Default to passphrase mode if the caller passed no age args.
 [ $# -eq 0 ] && set -- -p
 
+[ ! -d "$out" ] || exit 1
+tmp=$(mktemp "$(dirname "$out")/.anb-backup.XXXXXXXX")
+trap 'rm -f -- "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
 # shellcheck disable=SC2086
-tar -C "$dir" -cf - $present | age "$@" > "$out"
-chmod 600 "$out"
+tar -C "$dir" -cf - $present | age "$@" > "$tmp"
+[ -s "$tmp" ]
+mv -f -- "$tmp" "$out"
 
 count=$(echo $present | wc -w | tr -d ' ')
 printf '✓ %s backup → %s (%s files, %s bytes)\n' "$side" "$out" "$count" "$(wc -c <"$out" | tr -d ' ')" >&2

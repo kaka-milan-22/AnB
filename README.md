@@ -47,7 +47,7 @@ everything. AnB removes the key from the client entirely:
   `read`, restores placeholders on `write`, and asks Bob to encrypt/decrypt
   individual values over mTLS.
 - **Bob** holds the master key (Argon2id-wrapped at rest, unlocked once by an
-  operator, kept in `mlock`'d memory with an optional idle TTL) and serves
+  operator, held with best-effort `mlock` with an optional idle TTL) and serves
   crypto operations only to authenticated, authorized clients.
 
 This is the envelope-encryption / KMS pattern (AWS KMS, HashiCorp Vault transit),
@@ -62,7 +62,7 @@ scoped down to a single self-hosted binary you fully control.
  ┌──────────────────┐   Alice sends ciphertext ─────►  ┌───────────────────────────┐
  │ alice (client)   │                                  │ bob (KMS daemon)          │
  │ • vault.json     │   ◄──── Bob returns plaintext     │ • master key K             │
- │   (AES-GCM)      │                                  │   mlock'd, idle TTL        │
+ │   (AES-GCM)      │                                  │   mlock, idle TTL          │
  │ • redaction      │   Alice sends plaintext ──────►   │ • operator unlocks once    │
  │ • client cert/key│                                  │   with a master password   │
  │   (0600)         │   ◄──── Bob returns ciphertext    │ • private CA / authz /audit│
@@ -108,8 +108,7 @@ request against it (like Kubernetes client-cert auth).
   scripted use.
 - **Per-identity authorization** — map each identity to the key prefixes it may
   touch. Every request is audited.
-- **Master key custody** — Argon2id-wrapped at rest, `mlock`'d in memory, core
-  dumps disabled, `PR_SET_DUMPABLE=0` on Linux, zeroized on idle TTL or shutdown.
+- **Master key custody** — Argon2id-wrapped at rest. Bob requests a separate locked mapping for each held key, disables core dumps, and requests `PR_SET_DUMPABLE=0` on Linux. Failures produce warnings. Idle expiry (when enabled) and shutdown wipe the owned mappings. Runtime and cipher-internal copies are outside that guarantee.
 
 ---
 

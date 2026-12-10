@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/kaka-milan-22/AnB/v3/internal/aclrules"
-	"github.com/kaka-milan-22/AnB/v3/internal/keyname"
 	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
 	"github.com/kaka-milan-22/AnB/v3/internal/redact"
 	"github.com/kaka-milan-22/AnB/v3/internal/term"
@@ -39,14 +38,14 @@ func parseEnvFlag(raw []string) ([]envEntry, map[string]struct{}, error) {
 	for _, e := range raw {
 		idx := strings.IndexByte(e, '=')
 		if idx <= 0 {
-			return nil, nil, fmt.Errorf("--env %q: missing '=' or empty KEY (expected KEY=VALUE)", e)
+			return nil, nil, errors.New("--env: missing '=' or empty KEY (expected KEY=VALUE)")
 		}
 		name, val := e[:idx], e[idx+1:]
 		if !envKeyRE.MatchString(name) {
-			return nil, nil, fmt.Errorf("--env %q: KEY %q must match %s", e, name, envKeyRE.String())
+			return nil, nil, fmt.Errorf("--env: KEY must match %s", envKeyRE.String())
 		}
 		if val == "" {
-			return nil, nil, fmt.Errorf("--env %q: VALUE may not be empty (use unset env, or set a literal placeholder like <agent-vault:k>)", e)
+			return nil, nil, fmt.Errorf("--env %q: VALUE may not be empty (use unset env, or set a literal placeholder like <agent-vault:k>)", name)
 		}
 		// Fail-closed on near-miss placeholders. A value like `<my-key>` looks
 		// like a vault reference but doesn't match the strict
@@ -56,16 +55,7 @@ func parseEnvFlag(raw []string) ([]envEntry, map[string]struct{}, error) {
 		// wrong format because it received the literal `<my-key>` instead
 		// of the resolved secret).
 		if bad := redact.FindSuspiciousPlaceholders(val); len(bad) > 0 {
-			first := bad[0]
-			inner := first[1 : len(first)-1] // strip `<` and `>`
-			if keyname.Valid(inner) {
-				return nil, nil, fmt.Errorf(
-					"--env %q: value contains %q which looks like a placeholder but is missing the `agent-vault:` prefix. Did you mean `<agent-vault:%s>`?",
-					e, first, inner)
-			}
-			return nil, nil, fmt.Errorf(
-				"--env %q: value contains %q which looks like a placeholder but doesn't match the `<agent-vault:KEY>` grammar (use KEY or NAMESPACE.KEY)",
-				e, first)
+			return nil, nil, fmt.Errorf("--env %s: invalid placeholder (expected <agent-vault:KEY> or <agent-vault:NAMESPACE.KEY>)", name)
 		}
 		entries = append(entries, envEntry{Name: name, Value: val})
 		for _, k := range redact.ExtractPlaceholders(val) {

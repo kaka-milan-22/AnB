@@ -186,7 +186,8 @@ pack_state() (
       done
 
   # Encrypt: tar the stage (incl. MANIFEST) → age → out (atomic via .tmp).
-  tmp="$out.tmp.$$"
+  tmp=$(mktemp "$(dirname "$out")/.anb-encrypted.XXXXXXXX") || exit 1
+  trap 'rm -rf -- "$stage"; rm -f -- "$tmp"' EXIT
   if ( cd "$stage" && tar -cf - . ) | age "$@" > "$tmp"; then
     [ -s "$tmp" ] || { rm -f "$tmp"; die "age produced an empty file (encryption failed)"; }
     mv "$tmp" "$out"
@@ -631,6 +632,13 @@ cmd_restore() {
   dir="${dir%/}"
   [ -n "$dir" ] && [ ! -L "$dir" ] && { [ ! -e "$dir" ] || [ -d "$dir" ]; } ||
     die "restore target must be a state directory: $dir"
+  if [ -d "$dir" ]; then
+    target=$(cd -P -- "$dir" && pwd -P)
+    user_home=$(cd -P -- "$HOME" && pwd -P)
+    case "$user_home/" in "$target/"* ) die "refusing to replace HOME or its ancestor";; esac
+    [ "$target" != / ] || die "refusing root as restore destination"
+  fi
+
   [ -n "$identity" ] || identity="${ANB_AGE_IDENTITY:-}"
 
   need_cmd age "brew install age"; need_cmd tar

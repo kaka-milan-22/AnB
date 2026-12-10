@@ -88,6 +88,19 @@ func LoadEnvelopeFile(data []byte) (*EnvelopeFile, error) {
 		if len(f.Keys) == 0 {
 			return nil, fmt.Errorf("envelope: v3 file has empty keys[]")
 		}
+		if f.Version != EnvelopeSchemaVersion {
+			return nil, fmt.Errorf("envelope: unsupported version %d", f.Version)
+		}
+		seen := make(map[int]bool, len(f.Keys))
+		for _, k := range f.Keys {
+			if k.ID < 1 || seen[k.ID] {
+				return nil, fmt.Errorf("envelope: invalid or duplicate key id")
+			}
+			seen[k.ID] = true
+		}
+		if f.Current != 0 && !seen[f.Current] {
+			return nil, fmt.Errorf("envelope: unknown current key")
+		}
 		if f.Current == 0 {
 			// Tolerate missing `current`: pick the highest id present.
 			for _, k := range f.Keys {

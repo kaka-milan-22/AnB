@@ -3,7 +3,10 @@ package main
 import (
 	"crypto/tls"
 	"flag"
+	"fmt"
+	"golang.org/x/sys/unix"
 	"net"
+	"os"
 	"strings"
 )
 
@@ -38,4 +41,18 @@ func splitCSV(s string) []string {
 
 func tlsListen(addr string, cfg *tls.Config) (net.Listener, error) {
 	return tls.Listen("tcp", addr, cfg)
+}
+
+// Lock the directory inode across the entire envelope read/modify/write.
+// The kernel releases the advisory lock when the command closes the descriptor.
+func lockState(dir string) (*os.File, error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("acquire state writer lock: %w", err)
+	}
+	return f, nil
 }

@@ -26,7 +26,7 @@ backup() (
   : "${ANB_AGE_RECIPIENT:?Set ANB_AGE_RECIPIENT to your age public key}"
 
   need_commands age rclone tar
-  [ -f "$source_file" ] || {
+  [ ! -L "${source_file%/*}" ] && [ ! -L "$source_file" ] && [ -f "$source_file" ] || {
     printf 'Backup source is not a regular file: %s\n' "$source_file" >&2
     exit 1
   }
@@ -41,7 +41,7 @@ backup() (
   age_version=$(age --version)
   printf 'age-version: %s\ncreated-utc: %s\n' "$age_version" "$timestamp" > "$work_dir/MANIFEST.txt"
 
-  COPYFILE_DISABLE=1 tar -chf - -C "${source_file%/*}" "${source_file##*/}" -C "$work_dir" MANIFEST.txt |
+  COPYFILE_DISABLE=1 tar -cf - -C "${source_file%/*}" "${source_file##*/}" -C "$work_dir" MANIFEST.txt |
     age -r "$ANB_AGE_RECIPIENT" -o "$archive"
   rclone copyto --checksum --immutable -- "$archive" "$remote/$filename"
   printf 'Uploaded %s/%s\n' "$remote" "$filename"

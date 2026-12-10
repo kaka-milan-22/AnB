@@ -149,3 +149,23 @@ func TestPackVersionRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// Generated with the pre-hardening implementation at ec5c1c5 from synthetic data.
+func TestBaselineVaultFixture(t *testing.T) {
+	file, err := LoadEnvelopeFile([]byte(`{"kdf":"argon2id","salt":"Fvtt81dBJiAh8amQGHvklA==","params":{"m":65536,"t":3,"p":1},"iv":"cff9f4c98bcff1d5c46140f9","tag":"f797e332406b3b2b405c89ea658c826f","wrapped":"45c16a8ce15c5c148595f822b896e0b7cca832d8f605f7988334b4b7174c3ffa"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk, err := Unwrap(&file.Keys[0], "public test password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ver, raw, err := ParseVersion("v1:529911c57332fb71ee48ab18:b7d26926a92899691b3c79a3434ceeb0:5af8557706af736a50e396eae8913a671d")
+	if err != nil || ver != file.Current {
+		t.Fatal("version mismatch")
+	}
+	pt, err := OpenAAD(mk, raw, []byte("stage.token"))
+	if err != nil || string(pt) != "synthetic fixture" {
+		t.Fatal("baseline decrypt failed")
+	}
+}

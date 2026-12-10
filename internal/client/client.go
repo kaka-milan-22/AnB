@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"time"
 
@@ -65,8 +66,11 @@ func (c *Client) call(req proto.Request) (proto.Response, error) {
 	if _, err := conn.Write(append(b, '\n')); err != nil {
 		return proto.Response{}, fmt.Errorf("%w: %v", ErrUnreachable, err)
 	}
-	line, err := bufio.NewReader(conn).ReadBytes('\n')
-	if err != nil && len(line) == 0 {
+	line, err := bufio.NewReader(io.LimitReader(conn, proto.MaxResponseBytes+1)).ReadBytes('\n')
+	if len(line) > proto.MaxResponseBytes {
+		return proto.Response{}, ErrProtocol
+	}
+	if err != nil {
 		return proto.Response{}, fmt.Errorf("%w: %v", ErrUnreachable, err)
 	}
 	var resp proto.Response
@@ -140,6 +144,9 @@ func (c *Client) DecryptMany(keys, packed []string) (plaintexts, rewrappedMany [
 	}
 	if !resp.OK {
 		return nil, nil, mapErr(resp)
+	}
+	if len(resp.PlaintextMany) != len(keys) || (len(resp.RewrappedPackedMany) != 0 && len(resp.RewrappedPackedMany) != len(keys)) {
+		return nil, nil, ErrProtocol
 	}
 	return resp.PlaintextMany, resp.RewrappedPackedMany, nil
 }

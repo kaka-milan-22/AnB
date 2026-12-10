@@ -11,10 +11,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
-	"runtime/debug"
+	"sync"
 	"time"
 
 	"github.com/kaka-milan-22/AnB/v3/internal/authz"
+	"github.com/kaka-milan-22/AnB/v3/internal/keyname"
 	"github.com/kaka-milan-22/AnB/v3/internal/keystore"
 	"github.com/kaka-milan-22/AnB/v3/internal/proto"
 )
@@ -52,35 +53,75 @@ func New(store *keystore.Store, policy *authz.Policy, audit Emitter) *Server {
 
 // Serve accepts connections until the listener closes.
 func (s *Server) Serve(ln net.Listener) error {
+	return s.serve(ln, 64, 16, 5*time.Second)
+}
+
+func (s *Server) serve(ln net.Listener, maxActive, maxHandshakes int, handshakeTimeout time.Duration) error {
+	active := make(map[net.Conn]bool)
+	var mu sync.Mutex
+	var workers sync.WaitGroup
+	defer func() {
+		mu.Lock()
+		for c := range active {
+			c.Close()
+		}
+		mu.Unlock()
+		workers.Wait()
+	}()
+	slots := make(chan struct{}, maxHandshakes)
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			return err
 		}
+		mu.Lock()
+		if len(active) >= maxActive {
+			mu.Unlock()
+			conn.Close()
+			continue
+		}
+		select {
+		case slots <- struct{}{}:
+		default:
+			mu.Unlock()
+			conn.Close()
+			continue
+		}
+		active[conn] = true
+		mu.Unlock()
+		workers.Add(1)
 		go func(c net.Conn) {
+			defer workers.Done()
+			defer func() { mu.Lock(); delete(active, c); mu.Unlock() }()
+			defer c.Close()
 			defer func() {
 				if r := recover(); r != nil {
-					s.audit("PANIC", "err", asString(r), "stack", string(debug.Stack()))
+					s.audit("PANIC", "cause", "connection handler failed")
 				}
 			}()
-			s.handleConn(c)
+			tc, ok := c.(*tls.Conn)
+			if !ok {
+				<-slots
+				return
+			}
+			err := func() error {
+				defer func() { <-slots }()
+				if err := tc.SetDeadline(time.Now().Add(handshakeTimeout)); err != nil {
+					return err
+				}
+				return tc.Handshake()
+			}()
+			if err != nil {
+				s.audit("HANDSHAKE_FAIL", "remote", c.RemoteAddr().String())
+				return
+			}
+			s.handleConn(tc)
 		}(conn)
 	}
 }
 
-func (s *Server) handleConn(conn net.Conn) {
-	defer conn.Close()
-	tc, ok := conn.(*tls.Conn)
-	if !ok {
-		return
-	}
-	if err := tc.Handshake(); err != nil {
-		// Failed mTLS (missing/foreign/expired client cert). Never reached
-		// dispatch, but audit-log the remote + error class so a probe leaves a trace.
-		s.audit("HANDSHAKE_FAIL", "remote", conn.RemoteAddr().String(), "err", err.Error())
-		return
-	}
-	identity := peerIdentity(tc)
+func (s *Server) handleConn(conn *tls.Conn) {
+	identity := peerIdentity(conn)
 	if identity == "" {
 		return
 	}
@@ -102,17 +143,21 @@ func (s *Server) handleConn(conn net.Conn) {
 			_ = enc.Encode(proto.Response{OK: false, Code: proto.CodeBadRequest, Error: "request exceeds 1 MiB"})
 			return
 		}
-		if len(line) > 0 {
-			var req proto.Request
-			if jErr := json.Unmarshal(line, &req); jErr != nil {
-				_ = enc.Encode(proto.Response{OK: false, Code: proto.CodeBadRequest, Error: "malformed request"})
-			} else {
-				_ = enc.Encode(s.dispatch(identity, req))
-			}
-		}
 		if err != nil {
-			// EOF, deadline exceeded, or other read error — just close.
 			return
+		}
+		var req proto.Request
+		if jErr := json.Unmarshal(line, &req); jErr != nil {
+			_ = enc.Encode(proto.Response{OK: false, Code: proto.CodeBadRequest, Error: "malformed request"})
+		} else {
+			body, marshalErr := json.Marshal(s.dispatch(identity, req))
+			if marshalErr != nil || len(body)+1 > proto.MaxResponseBytes {
+				_ = enc.Encode(proto.Response{Code: proto.CodeInternal, Error: "response exceeds protocol limit"})
+				return
+			}
+			if _, err := conn.Write(append(body, '\n')); err != nil {
+				return
+			}
 		}
 	}
 }
@@ -219,6 +264,10 @@ func (s *Server) rateLimit(identity, op string) (proto.Response, bool) {
 //     Bob never authorizes on reason; it's an audit-only field.
 func (s *Server) guard(identity string, keys []string, op, reason string) (proto.Response, bool) {
 	for _, k := range keys {
+		if !keyname.Valid(k) {
+			s.audit("DENY", "identity", identity, "op", op, "cause", "invalid-key")
+			return proto.Response{Code: proto.CodeBadRequest, Error: "invalid key name"}, false
+		}
 		if !s.policy.Allowed(identity, k) {
 			s.audit("DENY", "identity", identity, "op", op, "key", k, "cause", "unauthorized")
 			return proto.Response{OK: false, Code: proto.CodeUnauthorized, Error: "not authorized for key " + k}, false
@@ -240,26 +289,4 @@ func cryptoErr(err error) proto.Response {
 		return proto.Response{OK: false, Code: proto.CodeUnknownKeyVersion, Error: "ciphertext references a finalized key version"}
 	}
 	return proto.Response{OK: false, Code: proto.CodeDecryptFailed, Error: "operation failed"}
-}
-
-// asString formats a panic value safely for audit logging.
-func asString(v any) string {
-	switch x := v.(type) {
-	case string:
-		return x
-	case error:
-		return x.Error()
-	default:
-		// %v is fine for arbitrary values; we don't need full %+v stacks
-		// because debug.Stack() is emitted alongside.
-		return jsonish(x)
-	}
-}
-
-func jsonish(v any) string {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return "<unmarshalable panic value>"
-	}
-	return string(b)
 }

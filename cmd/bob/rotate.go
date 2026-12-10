@@ -27,12 +27,19 @@ func cmdRotateMasterPassword(args []string) error {
 	parse(fs, args)
 
 	d := bobDir(*dir)
+	lock, err := lockState(d)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+
 	envFile, oldPass, err := loadAndUnwrapEnvelope(d, "Current master password: ")
 	if err != nil {
 		return err
 	}
 	// oldPass is the password we just used to unwrap. Now ask for the new one.
 	newPass := os.Getenv("ANB_BOB_NEW_PASSWORD")
+	_ = os.Unsetenv("ANB_BOB_NEW_PASSWORD")
 	if newPass == "" {
 		if !term.StdinIsTTY() {
 			return fmt.Errorf("rotate-master-password needs the new password: run on a TTY or set ANB_BOB_NEW_PASSWORD")
@@ -102,6 +109,12 @@ func cmdRotateMasterKey(args []string) error {
 	parse(fs, args)
 
 	d := bobDir(*dir)
+	lock, err := lockState(d)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+
 	envFile, pass, err := loadAndUnwrapEnvelope(d, "Master password: ")
 	if err != nil {
 		return err

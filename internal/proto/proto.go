@@ -5,6 +5,9 @@
 // identity, so each request names the logical secret Key(s) it touches.
 package proto
 
+// MaxResponseBytes includes JSON escaping and a lazy rewrap for a 1 MiB request.
+const MaxResponseBytes = 8 << 20
+
 const (
 	OpEncrypt     = "encrypt"     // Plaintext + Key  -> Packed
 	OpDecrypt     = "decrypt"     // Packed + Key      -> Plaintext

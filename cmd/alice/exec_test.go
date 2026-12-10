@@ -186,12 +186,14 @@ func TestParseEnvFlagRejectsNearMissPlaceholder(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for value missing `agent-vault:` prefix")
 	}
-	msg := err.Error()
-	if !strings.Contains(msg, "<encipherr-key>") {
-		t.Errorf("error should quote the offending substring; got: %v", err)
+	if !strings.Contains(err.Error(), "<agent-vault:KEY>") {
+		t.Fatal("missing syntax hint")
 	}
-	if !strings.Contains(msg, "<agent-vault:encipherr-key>") {
-		t.Errorf("error should suggest the correct form `<agent-vault:encipherr-key>`; got: %v", err)
+	for _, raw := range []string{"=private-fixture", "BAD KEY=private-fixture", "K=<private-fixture>", "K=private-fixture<UPPER>"} {
+		_, _, err := parseEnvFlag([]string{raw})
+		if err == nil || strings.Contains(err.Error(), "private-fixture") {
+			t.Fatal("invalid env diagnostic exposed input")
+		}
 	}
 }
 

@@ -60,8 +60,10 @@ now_ts() { date -u +%Y%m%dT%H%M%SZ; }
 # outside -C <dest> via "../" — defeating the "never touches $HOME" promise.
 # Archives this script produces use relative paths, so they always pass.
 tar_safe() {
-  unsafe=$(tar -tf "$1" 2>/dev/null | LC_ALL=C awk '/^\// || /(^|\/)\.\.(\/|$)/ { print }')
-  [ -z "$unsafe" ]
+  tar -tf "$1" > "$1.names" && tar -tvf "$1" > "$1.types" &&
+    LC_ALL=C awk '/^\// || /(^|\/)\.\.(\/|$)/ { bad=1 } END { exit bad }' "$1.names" &&
+    LC_ALL=C awk '!/^[-d]/ || / link to / { bad=1 } END { exit bad }' "$1.types"
+
 }
 
 present_paths() {
@@ -203,6 +205,13 @@ cmd_backup() {
   outdir=$(cd "$outdir" && pwd -P) || die "cannot resolve output directory: $outdir"
   command -v age >/dev/null 2>&1 || die "age not on PATH (brew install age)"
 
+  for path in $(present_paths); do
+    part=$path
+    while [ "$part" != "." ]; do
+      [ ! -L "$HOME/$part" ] || die "linked backup path: $part"
+      part=$(dirname "$part")
+    done
+  done
   scan
   if [ "${SCAN_HARD:-0}" -ne 0 ]; then
     [ "$force" = 1 ] || die "danger scan found hard issues above — fix them, or re-run with --force"
@@ -237,6 +246,7 @@ cmd_backup() {
   ( cd "$HOME" && tar -cf "$archive_tmp" $TAR_EXCLUDES $paths -C "$workdir" MANIFEST.txt ) ||
     die "archive creation failed"
   [ -s "$archive_tmp" ] || die "tar produced an empty archive"
+  tar_safe "$archive_tmp" || die "backup contains unsupported links or paths"
   age "$@" "$archive_tmp" > "$age_tmp" || die "encryption failed"
   [ -s "$age_tmp" ] || die "age produced empty output"
   rm -f "$archive_tmp"
@@ -283,8 +293,9 @@ cmd_restore() {
   # Decrypt to a temp tarball first so we can validate member paths BEFORE
   # extracting — a streamed `age | tar -x` would commit the write before we
   # could reject a path-traversal archive.
-  tmptar="$dest/.archive.tar"
-  trap 'rm -f "${tmptar:-}"' 0
+  workdir=$(mktemp -d "$(dirname "$dest")/.dotfiles-restore.XXXXXXXX") || die "cannot create restore stage"
+  tmptar="$workdir/archive.tar"
+  trap 'rm -rf -- "$workdir" "$dest"' 0
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
@@ -295,7 +306,7 @@ cmd_restore() {
     die "refusing to extract $file: archive has absolute or '..' paths (possible path-traversal attack)"
   fi
   if tar -xpf "$tmptar" -C "$dest"; then
-    rm -f "$tmptar"; tmptar=""
+    rm -rf -- "$workdir"
     trap - 0 HUP INT TERM
     ok "restored → $dest"
     info "review it, then copy what you want into place yourself (it did NOT touch \$HOME)"

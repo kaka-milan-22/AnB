@@ -3,15 +3,12 @@ module github.com/kaka-milan-22/AnB/v3
 go 1.27.4
 
 require (
-	golang.org/x/crypto v0.52.0
-	golang.org/x/sys v0.45.0
-)
-
-require (
 	github.com/btcsuite/btcd/btcec/v2 v2.5.0
 	github.com/tyler-smith/go-bip32 v1.0.0
 	github.com/tyler-smith/go-bip39 v1.1.0
-	golang.org/x/term v0.43.0
+	golang.org/x/crypto v0.59.0
+	golang.org/x/sys v0.50.0
+	golang.org/x/term v0.48.0
 )
 
 require (

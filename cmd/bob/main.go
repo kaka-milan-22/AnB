@@ -28,6 +28,7 @@ import (
 	"github.com/kaka-milan-22/AnB/v3/internal/keystore"
 	"github.com/kaka-milan-22/AnB/v3/internal/mtls"
 	"github.com/kaka-milan-22/AnB/v3/internal/server"
+	"github.com/kaka-milan-22/AnB/v3/internal/statefile"
 	"github.com/kaka-milan-22/AnB/v3/internal/term"
 	"github.com/kaka-milan-22/AnB/v3/internal/version"
 )
@@ -122,15 +123,7 @@ func bobDir(flagDir string) string {
 // SIGKILL / power loss mid-write from truncating critical files like
 // envelope.json or ca.key. mode is applied to the temp file (rename preserves).
 func writeFile(dir, name string, data []byte, mode os.FileMode) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	path := filepath.Join(dir, name)
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return statefile.Write(filepath.Join(dir, name), data, mode)
 }
 
 func readFile(dir, name string) ([]byte, error) { return os.ReadFile(filepath.Join(dir, name)) }
@@ -187,6 +180,12 @@ func cmdInit(args []string) error {
 	parse(fs, args)
 
 	d := bobDir(*dir)
+	lock, err := lockState(d)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+
 	if !exists(d, "ca.key") {
 		return fmt.Errorf("no CA in %s — run `bob ca init` first", d)
 	}
@@ -321,7 +320,7 @@ func cmdSignCSR(args []string) error {
 
 	if *noPair {
 		fmt.Fprintf(os.Stderr, "⚠ --no-pair: signing without an OOB pairing code (any holder of this cert can install it)\n")
-		fmt.Fprintf(os.Stderr, "→ CSR identity:  %s\n", csr.Subject.CommonName)
+		fmt.Fprintf(os.Stderr, "→ CSR identity:  %q\n", csr.Subject.CommonName)
 		fmt.Fprintf(os.Stderr, "→ CSR pubkey fp: %s\n", fpHex)
 		ok, err := term.Confirm(fmt.Sprintf("Sign %q without pairing?", csr.Subject.CommonName), false)
 		if err != nil {
@@ -345,7 +344,7 @@ func cmdSignCSR(args []string) error {
 	expires := time.Now().Add(pairCodeTTL)
 	commit := ca.PairingCommit(code, fp[:])
 
-	fmt.Fprintf(os.Stderr, "→ CSR identity:  %s\n", csr.Subject.CommonName)
+	fmt.Fprintf(os.Stderr, "→ CSR identity:  %q\n", csr.Subject.CommonName)
 	fmt.Fprintf(os.Stderr, "→ CSR pubkey fp: %s\n", fpHex)
 	fmt.Fprintf(os.Stderr, "→ Pairing code:  %s   (show to Alice OOB; expires at %s)\n",
 		code, expires.UTC().Format("15:04:05 UTC"))
@@ -398,6 +397,9 @@ func cmdServe(args []string) error {
 	// _ANB_DAEMON_CHILD marks the detached child re-exec'd by -D; it reads the
 	// master password from its stdin pipe (handed over by the parent) instead of
 	// prompting, since it has no controlling terminal.
+	if err := keystore.Harden(); err != nil {
+		fmt.Fprintln(os.Stderr, "warning: process memory hardening incomplete:", err)
+	}
 	isChild := os.Getenv("_ANB_DAEMON_CHILD") == "1"
 
 	d := bobDir(*dir)
@@ -467,13 +469,14 @@ func cmdServe(args []string) error {
 
 	// Unwrap every held K version under the same operator password.
 	mks := make(map[int][]byte, len(envFile.Keys))
+	defer func() {
+		for _, k := range mks {
+			crypto.Wipe(k)
+		}
+	}()
 	for i := range envFile.Keys {
 		k, err := crypto.Unwrap(&envFile.Keys[i], password)
 		if err != nil {
-			// Wipe any keys we already unwrapped before failing.
-			for _, w := range mks {
-				crypto.Wipe(w)
-			}
 			return fmt.Errorf("unwrap K_%d: %w", envFile.Keys[i].ID, err)
 		}
 		mks[envFile.Keys[i].ID] = k
@@ -500,14 +503,11 @@ func cmdServe(args []string) error {
 	}
 
 	store := keystore.New(func() { audit("AUTOLOCK", "msg", "master key auto-locked (idle TTL); restart serve to unlock") })
-	store.HoldMulti(mks, envFile.Current, time.Duration(*ttl)*time.Second) // store mlocks + owns all K versions now
-	// HoldMulti defensively COPIES each K (v2.6+ hardening), so the
-	// originals here are duplicate non-mlock'd copies of the same key
-	// material. Wipe them so the daemon's memory holds exactly one copy
-	// per K (the store's mlock'd buffer). Matches the discipline in
-	// cmd/bob/rotate.go's `defer wipe(mks)` pattern — without this, the
-	// serve path was leaving a second non-mlock'd copy alive for the
-	// full daemon lifetime.
+	defer store.Zeroize()
+	if !store.HoldMulti(mks, envFile.Current, time.Duration(*ttl)*time.Second) {
+		audit("WARN_MEMORY_LOCK", "cause", "key pages could not all be locked")
+	}
+	// The store owns independent copies. Wipe the caller's unwrapped buffers now.
 	for _, k := range mks {
 		crypto.Wipe(k)
 	}

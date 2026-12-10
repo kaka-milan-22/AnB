@@ -462,3 +462,42 @@ func TestRateLimitPerIdentityIsolated(t *testing.T) {
 		t.Fatal("a second decrypt should be rate-limited")
 	}
 }
+
+func TestScopedCiphertextAndRequests(t *testing.T) {
+	h := newHarness(t, unlockedStore(t), &authz.Policy{Rules: map[string][]string{"a": {"stage."}, "b": {"prod."}}})
+	a := h.dial(t, "a")
+	ciphertext := h.dial(t, "b").call(t, proto.Request{Op: proto.OpEncrypt, Key: "prod.token", Plaintext: "synthetic-audit-sentinel"})
+	if !ciphertext.OK {
+		t.Fatal(ciphertext.Code)
+	}
+	for _, tc := range []struct {
+		req  proto.Request
+		code string
+	}{
+		{proto.Request{Op: proto.OpDecrypt, Key: "prod.token", Packed: ciphertext.Packed}, proto.CodeUnauthorized},
+		{proto.Request{Op: proto.OpDecrypt, Key: "stage.token", Packed: ciphertext.Packed}, proto.CodeDecryptFailed},
+		{proto.Request{Op: proto.OpDecryptMany, Keys: []string{"stage.token"}, PackedMany: []string{ciphertext.Packed}}, proto.CodeDecryptFailed},
+		{proto.Request{Op: proto.OpDecrypt, Key: "stage.token", Packed: "v2:" + strings.TrimPrefix(ciphertext.Packed, "v1:")}, proto.CodeUnknownKeyVersion},
+		{proto.Request{Op: proto.OpEncrypt, Key: "stage."}, proto.CodeBadRequest},
+		{proto.Request{Op: "rotate"}, proto.CodeBadRequest},
+	} {
+		resp := a.call(t, tc.req)
+		if resp.OK || resp.Code != tc.code || resp.Plaintext != "" || len(resp.PlaintextMany) > 0 {
+			t.Fatal(tc.req.Op, resp.Code)
+		}
+	}
+	if h.dial(t, "unknown").call(t, proto.Request{Op: proto.OpEncrypt, Key: "prod.token"}).OK {
+		t.Fatal("unknown identity accepted")
+	}
+	if strings.Contains(h.audit.String(), "synthetic-audit-sentinel") {
+		t.Fatal("plaintext in audit")
+	}
+	if _, err := a.conn.Write([]byte("{\n")); err != nil {
+		t.Fatal(err)
+	}
+	line, err := a.r.ReadBytes('\n')
+	var response proto.Response
+	if err != nil || json.Unmarshal(line, &response) != nil || response.Code != proto.CodeBadRequest {
+		t.Fatal("malformed request accepted")
+	}
+}

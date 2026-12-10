@@ -178,3 +178,25 @@ func TestOpenAADStrictRejectsLegacyNilAAD(t *testing.T) {
 		t.Fatalf("legacy Open should still work: pt=%q err=%v", pt, err)
 	}
 }
+
+func TestEnvelopeCostAndShapeValidation(t *testing.T) {
+	env, err := Wrap(make([]byte, MasterKeyLen), "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mutate := range []func(*Envelope){
+		func(e *Envelope) { e.Params.M = 256*1024 + 1 }, func(e *Envelope) { e.Params.M = 7 },
+		func(e *Envelope) { e.Params.T = 11 }, func(e *Envelope) { e.Params.P = 0 }, func(e *Envelope) { e.Params.P = 17 },
+		func(e *Envelope) { e.KDF = "unknown" }, func(e *Envelope) { e.Salt = "" }, func(e *Envelope) { e.Tag = "" },
+	} {
+		bad := *env
+		mutate(&bad)
+		if _, err := Unwrap(&bad, "fixture"); err == nil || err == ErrBadPassword {
+			t.Fatal("expected validation error")
+		}
+	}
+	env.Params = Params{}
+	if _, err := Unwrap(env, "fixture"); err != nil {
+		t.Fatal("legacy defaults:", err)
+	}
+}
