@@ -1,6 +1,6 @@
 module github.com/kaka-milan-22/AnB/v3
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/btcsuite/btcd/btcec/v2 v2.5.0
