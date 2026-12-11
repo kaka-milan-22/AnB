@@ -90,14 +90,14 @@ func cmdRekey(args []string) error {
 	if derr != nil {
 		return derr
 	}
-	n, werr := applyRewraps(s, keys, rewraps)
+	n, werr := applyRewraps(s, keys, packed, rewraps)
 	if werr != nil {
 		return werr
 	}
 	fmt.Fprintf(os.Stderr, "✓ Rekeyed: %d entr%s migrated to the current K (out of %d total).\n",
 		n, plural2(n, "y", "ies"), len(keys))
 	if n == 0 {
-		fmt.Fprintln(os.Stderr, "  (everything already on current; nothing to do)")
+		fmt.Fprintln(os.Stderr, "  (no writeback applied; use alice rekey-status to verify)")
 	}
 	return nil
 }

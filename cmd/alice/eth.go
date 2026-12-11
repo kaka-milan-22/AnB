@@ -443,7 +443,7 @@ func loadMnemonic(dir, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if n, werr := applyRewraps(s, []string{name}, rewraps); werr != nil {
+	if n, werr := applyRewraps(s, []string{name}, []string{entry.Value}, rewraps); werr != nil {
 		fmt.Fprintf(os.Stderr, "warning: failed to write back %d rewrapped entries: %v\n", n, werr)
 	}
 	return pts[0], nil

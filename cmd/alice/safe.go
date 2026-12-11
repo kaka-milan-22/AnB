@@ -129,7 +129,7 @@ func cmdWrite(args []string) error {
 		if err != nil {
 			return err
 		}
-		if _, werr := applyRewraps(s, keys, rewraps); werr != nil {
+		if _, werr := applyRewraps(s, keys, packed, rewraps); werr != nil {
 			fmt.Fprintf(os.Stderr, "warning: failed to write back rewrapped entries: %v\n", werr)
 		}
 		for i := range keys {
@@ -160,7 +160,7 @@ func cmdWrite(args []string) error {
 		}
 	}
 
-	if err := os.WriteFile(filePath, []byte(final), 0o644); err != nil {
+	if err := os.WriteFile(filePath, []byte(final), 0o600); err != nil {
 		return err
 	}
 	count := len(res.Restored) + unvaultedCount

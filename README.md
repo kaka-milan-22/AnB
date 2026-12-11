@@ -805,7 +805,7 @@ Vault Transit, scoped down to a single self-hosted binary.
 | `bob rotate-master-password` | New password + new K (default). Bumps `current`. Old K versions are re-wrapped under the new password and stay around until you `--finalize` them. |
 | `bob rotate-master-password --keep-key` | v2.3 behavior — just change the password; no new K. |
 | `bob rotate-master-key` | New K under the SAME password (no password change). Useful for hygiene rotation between password changes. |
-| `bob rotate-master-key --finalize <id>` | Retire K_<id>. Refuses to retire `current`. After this, ciphertext under K_<id> is permanently unreadable. |
+| `bob rotate-master-key --finalize <id>` | Retire K_<id>. Refuses to retire `current`. Restart Bob to remove this version from the running daemon. |
 | `bob list-keys` | List K versions + creation time + KDF params + which is current. No password needed. |
 | `alice rekey-status` | Local count of vault.json entries by K version (run on every enrolled alice before `--finalize`). |
 | `alice rekey` | Force-migrate every vault.json entry to the current K (otherwise it happens lazily on access). |
@@ -853,7 +853,7 @@ encrypted at rest. But two reasons to clean up:
 > process running as you) can roll an **old vault.json** back into place — from
 > `.pre-aad-*`, a `*.bak.*`, Time Machine, git — and the old value is live
 > again. (AAD binds a ciphertext to its *name*, not to being the *latest*.)
-> Destroying the old key is what makes a rolled-back vault undecryptable.
+> After retirement and restart, this Bob can no longer decrypt entries under the retired version.
 >
 > **Do Step 2 when:**
 > - the **master key or `envelope.json`** may have been exposed (a process had
@@ -872,21 +872,24 @@ encrypted at rest. But two reasons to clean up:
 >
 > ```sh
 > bob rotate-master-key                                 # new current K (same password)
-> kill $(cat ~/.anb/bob/bob.pid) && bob serve -D --addr 127.0.0.1:8443   # restart so Bob HOLDS the new K
+> # Restart Bob using its existing service manager configuration to load the new K.
 > alice rekey                                           # migrate every entry onto it (per identity)
-> alice rekey-status                                    # GATE: must show 0 on the old K before finalizing
-> bob rotate-master-key --finalize <old-id>             # destroy the old K — old/rolled-back ciphertext now dead
-> kill $(cat ~/.anb/bob/bob.pid) && bob serve -D --addr 127.0.0.1:8443   # restart so the old K leaves memory
+> alice rekey-status                                    # repeat for every vault; all must show zero on the old K
+> bob rotate-master-key --finalize <old-id>             # retire this version from the active envelope
+> # Restart the same service to drop the retired key from memory.
 > ```
 >
-> **One-shot:** `scripts/anb-revoke.sh` runs exactly this, safely — backs up
-> envelope + vault, rotates, restarts, `alice rekey`s, **gates on
-> rekey-status==0 (refuses to finalize if anything would brick)**, finalizes
-> every old K, restarts again, verifies only the new K remains. Run it in a
-> terminal (master password once; `alice rekey` needs a TTY):
-> `scripts/anb-revoke.sh [--addr H:P] [--bob-dir D] [--alice-dir D]`.
-> (`alice rm` has the same rollback gap as `set` — a delete is just a missing
-> entry an old backup restores; only key destruction is permanent.)
+> Pass the restart command for the existing Bob service after `--`. For example,
+> run `scripts/anb-revoke.sh -- systemctl --user restart anb-bob.service`
+> in a terminal to rotate Bob, restart the daemon, and migrate and verify the
+> selected vault. Substitute the deployed unit name or the corresponding launchd
+> command. The service supplies its usual unlock mechanism, listen address, and
+> idle TTL. The script retains all old keys and creates no backup.
+> Run `alice rekey` and `alice rekey-status` on every remaining vault before
+> manually finalizing a version and restarting Bob. If any vault is unaccounted
+> for, keep its key available. Anyone with a historical envelope containing
+> the retired key and the matching password can still decrypt old ciphertext,
+> including from backups created by earlier versions of this script.
 
 Routine workflow:
 
@@ -902,8 +905,7 @@ alice rekey                                           # 4. force-migrate this al
 # repeat on every enrolled alice if you have more than one identity
 
 bob rotate-master-key --finalize 1                    # 5. retire K_1 (NOT current)
-# Restart the daemon so K_1 is also wiped from in-memory:
-kill $(cat ~/.anb/bob/bob.pid) && bob serve -D --addr 127.0.0.1:8443
+# Restart Bob with its original service manager configuration to drop K_1 from memory.
 ```
 
 ### Inputs (same env-var convention as the rest of bob)

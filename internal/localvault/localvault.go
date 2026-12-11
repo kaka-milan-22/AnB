@@ -5,10 +5,14 @@
 package localvault
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/kaka-milan-22/AnB/v3/internal/keyname"
 	"github.com/kaka-milan-22/AnB/v3/internal/statefile"
@@ -43,8 +47,10 @@ type SecretEntry struct {
 }
 
 type Vault struct {
-	Version int                    `json:"version"`
-	Secrets map[string]SecretEntry `json:"secrets"`
+	// revision identifies the exact on-disk snapshot used by the caller.
+	revision [sha256.Size]byte
+	Version  int                    `json:"version"`
+	Secrets  map[string]SecretEntry `json:"secrets"`
 }
 
 // Config is Alice's connection profile to Bob.
@@ -100,13 +106,38 @@ func (s *Store) Load() (*Vault, error) {
 	if v.Secrets == nil {
 		v.Secrets = map[string]SecretEntry{}
 	}
+	v.revision = sha256.Sum256(b)
 	return &v, nil
 }
 
 // Save atomically writes vault.json (0600) via temp file + rename.
 func (s *Store) Save(v *Vault) error {
+	if err := os.MkdirAll(s.Dir, 0700); err != nil {
+		return err
+	}
+	// Lock a stable sibling: Write replaces the vault inode on every save.
+	lock, err := os.OpenFile(filepath.Join(s.Dir, "vault.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		return err
+	}
+	current, err := s.Load()
+	if err != nil {
+		return err
+	}
+	if current.revision != v.revision {
+		return errors.New("vault changed concurrently; retry the operation")
+	}
 	v.Version = Version
-	return s.writeAtomic(s.VaultPath(), mustJSON(v), 0o600)
+	data := mustJSON(v)
+	if err := s.writeAtomic(s.VaultPath(), data, 0600); err != nil {
+		return err
+	}
+	v.revision = sha256.Sum256(data)
+	return nil
 }
 
 func (s *Store) LoadConfig() (*Config, error) {

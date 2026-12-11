@@ -270,7 +270,7 @@ func cmdGet(args []string) error {
 			return err
 		}
 		if rewrapped != "" {
-			if _, werr := applyRewraps(s, []string{key}, []string{rewrapped}); werr != nil {
+			if _, werr := applyRewraps(s, []string{key}, []string{e.Value}, []string{rewrapped}); werr != nil {
 				fmt.Fprintf(os.Stderr, "warning: failed to write back rewrapped entry %q: %v\n", key, werr)
 			}
 		}
@@ -438,7 +438,10 @@ func cmdInit(args []string) error {
 		fmt.Printf("Vault already exists at %s\n", s.VaultPath())
 		return nil
 	}
-	v, _ := s.Load()
+	v, err := s.Load()
+	if err != nil {
+		return err
+	}
 	if err := s.Save(v); err != nil {
 		return err
 	}

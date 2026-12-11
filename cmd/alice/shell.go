@@ -120,7 +120,7 @@ func cmdShell(args []string) error {
 		if derr != nil {
 			return derr
 		}
-		if _, werr := applyRewraps(s, keys, rewraps); werr != nil {
+		if _, werr := applyRewraps(s, keys, packed, rewraps); werr != nil {
 			fmt.Fprintf(os.Stderr, "warning: failed to write back rewrapped entries: %v\n", werr)
 		}
 		for i, k := range keys {

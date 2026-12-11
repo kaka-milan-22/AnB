@@ -164,8 +164,8 @@ func doFinalize(dir string, envFile *crypto.EnvelopeFile, pass string, id int, y
 		return fmt.Errorf("--finalize: cannot retire the current key version %d (rotate first)", id)
 	}
 	if !yes {
-		fmt.Printf("This irrevocably destroys K_%d.\n", id)
-		fmt.Println("Any vault.json entry still encrypted under it will become unreadable.")
+		fmt.Printf("This removes K_%d from this Bob's active envelope.\n", id)
+		fmt.Println("After restart, this Bob will be unable to decrypt entries still using that version.")
 		fmt.Println("Have you run `alice rekey-status` on every enrolled identity and confirmed zero?")
 		fmt.Print("Type 'yes' to confirm: ")
 		r := bufio.NewReader(os.Stdin)
@@ -197,7 +197,7 @@ func doFinalize(dir string, envFile *crypto.EnvelopeFile, pass string, id int, y
 	}
 	fmt.Printf("✓ Finalized K_%d (removed from envelope.json).\n", id)
 	fmt.Println("  • Restart `bob serve` so the daemon drops K from memory too.")
-	fmt.Printf("  • Any vault.json entry that still referenced K_%d is now permanently unreadable.\n", id)
+	fmt.Println("  • An archived envelope containing this key and its password can still decrypt old ciphertext offline.")
 	return nil
 }
 

@@ -77,7 +77,7 @@ func cmdTemplate(args []string) error {
 		if derr != nil {
 			return derr
 		}
-		if _, werr := applyRewraps(s, known, rewraps); werr != nil {
+		if _, werr := applyRewraps(s, known, packed, rewraps); werr != nil {
 			fmt.Fprintf(os.Stderr, "warning: failed to write back rewrapped entries: %v\n", werr)
 		}
 		for i, k := range known {

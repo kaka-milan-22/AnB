@@ -225,7 +225,7 @@ func decryptAllValues(s *localvault.Store) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if n, werr := applyRewraps(s, keys, rewraps); werr != nil {
+	if n, werr := applyRewraps(s, keys, packed, rewraps); werr != nil {
 		// Best-effort: log but don't fail the read path.
 		fmt.Fprintf(os.Stderr, "warning: failed to write back %d rewrapped entries: %v\n", n, werr)
 	}
@@ -237,16 +237,17 @@ func decryptAllValues(s *localvault.Store) (map[string]string, error) {
 }
 
 // applyRewraps overwrites vault entries whose ciphertext was rewrapped on
-// the fly. keys and rewrapped are parallel arrays from DecryptMany (or
+// the fly if the stored value still matches the original request ciphertext.
+// keys, original, and rewrapped are parallel arrays from DecryptMany (or
 // length-1 from Decrypt). Empty entries in rewrapped are skipped. Atomic
 // (single Save) so a partial migration doesn't leave a torn vault. Returns
 // the number of entries updated.
-func applyRewraps(s *localvault.Store, keys, rewrapped []string) (int, error) {
+func applyRewraps(s *localvault.Store, keys, original, rewrapped []string) (int, error) {
 	if len(rewrapped) == 0 {
 		return 0, nil
 	}
-	if len(keys) != len(rewrapped) {
-		return 0, fmt.Errorf("applyRewraps: keys/rewrapped length mismatch (%d vs %d)", len(keys), len(rewrapped))
+	if len(keys) != len(original) || len(keys) != len(rewrapped) {
+		return 0, fmt.Errorf("applyRewraps: mismatched keys (%d), original (%d), and rewrapped (%d)", len(keys), len(original), len(rewrapped))
 	}
 	var toUpdate []int
 	for i, r := range rewrapped {
@@ -261,10 +262,10 @@ func applyRewraps(s *localvault.Store, keys, rewrapped []string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	updated := 0
 	for _, i := range toUpdate {
 		e, ok := v.Get(keys[i])
-		if !ok {
-			// Race: entry removed between decrypt and write — skip.
+		if !ok || e.Value != original[i] {
 			continue
 		}
 		e.Value = rewrapped[i]
@@ -274,9 +275,13 @@ func applyRewraps(s *localvault.Store, keys, rewrapped []string) (int, error) {
 			e.KeyEpoch = epoch
 		}
 		v.Set(keys[i], e)
+		updated++
+	}
+	if updated == 0 {
+		return 0, nil
 	}
 	if err := s.Save(v); err != nil {
 		return 0, err
 	}
-	return len(toUpdate), nil
+	return updated, nil
 }

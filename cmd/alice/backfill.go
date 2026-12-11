@@ -60,7 +60,7 @@ func cmdBackfillMeta(args []string) error {
 	for i, k := range keys {
 		e, ok := v.Get(k)
 		if !ok {
-			continue // race: removed between load and write
+			continue
 		}
 		// Bob omits RewrappedPackedMany entirely (nil) when nothing was
 		// rewrapped, so it's only parallel to keys when non-empty.
@@ -89,8 +89,10 @@ func cmdBackfillMeta(args []string) error {
 		updated++
 	}
 
-	if err := s.Save(v); err != nil {
-		return err
+	if updated > 0 {
+		if err := s.Save(v); err != nil {
+			return err
+		}
 	}
 	fmt.Fprintf(os.Stderr, "✓ Backfilled metadata: %d entr%s updated, %d already complete (of %d).\n",
 		updated, plural2(updated, "y", "ies"), already, len(keys))
