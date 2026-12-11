@@ -40,9 +40,6 @@ PATHS="
 .config/git
 "
 
-# ---- junk excluded from the tarball (tar syntax) ---------------------------
-TAR_EXCLUDES="--exclude=*.log --exclude=*.pyc --exclude=__pycache__ --exclude=*.tar.gz --exclude=.DS_Store --exclude=.git"
-
 OUTDIR_DEFAULT="$HOME/dotfiles-backups"
 KEEP_DEFAULT=7
 # default rclone remote to mirror to (flat layout). Empty = no auto-upload.
@@ -242,8 +239,14 @@ cmd_backup() {
 
   # Build and validate the tar first. A pipeline cannot reliably detect tar
   # failure under POSIX sh because it has no pipefail.
-  # shellcheck disable=SC2086
-  ( cd "$HOME" && tar -cf "$archive_tmp" $TAR_EXCLUDES $paths -C "$workdir" MANIFEST.txt ) ||
+  # Enumerate members once so tar cannot recursively add a skipped symlink.
+  ( cd "$HOME" &&
+    find $paths \( -name '*.log' -o -name '*.pyc' -o -name '__pycache__' \
+      -o -name '*.tar.gz' -o -name '.DS_Store' -o -name '.git' \) -prune -o \
+      -type l -exec sh -c 'for link do printf "skipping symlink: %s\n" "$link" >&2; done' sh {} + -o \
+      -print0 > "$workdir/members" &&
+    tar -cf "$archive_tmp" --no-recursion --null -T "$workdir/members" &&
+    tar -rf "$archive_tmp" -C "$workdir" MANIFEST.txt ) ||
     die "archive creation failed"
   [ -s "$archive_tmp" ] || die "tar produced an empty archive"
   tar_safe "$archive_tmp" || die "backup contains unsupported links or paths"
