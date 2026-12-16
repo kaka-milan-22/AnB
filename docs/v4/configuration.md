@@ -91,7 +91,7 @@ and the canonical Challenge object. `Parameters` hashes the typed request,
 TLS exporter with label `EXPORTER-AnB-v4-approval`. Times use Unix milliseconds.
 Bob also binds the random 256-bit nonce, instance, ID, requester, approver,
 certificate fingerprint, operation, target, keys, namespaces and revision.
-See [wire types](../../internal/access/protocol.go) and [proof handling](../../internal/access/approval.go).
+See [wire types](https://github.com/kaka-milan-22/AnB/blob/v4.0.0/internal/access/protocol.go) and [proof handling](https://github.com/kaka-milan-22/AnB/blob/v4.0.0/internal/access/approval.go).
 Only the signature and matching ID go back with version 4. A declined prompt
 closes the connection. A change to the vault while the operator reviews fails
 the comparison. Start a new request after reviewing the changes.

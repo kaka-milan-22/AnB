@@ -148,13 +148,13 @@ if [[ -n $volume || -n $container || $new == 1 ]]; then
     [[ -z $container || $actual == "$pin" ]] || continue
     resolved=$("$D" image inspect --format '{{.Id}}' "$pin" 2>/dev/null) || continue
     [[ $resolved == "$pin" ]] || die 'image identity mismatch'
+    platform=$("$D" image inspect --format '{{.Os}}/{{.Architecture}}' "$pin")
+    [[ $expected == custom || $platform == "$expected" ]] || continue
     image=$pin
     break
   done
   [[ -n $image ]] || die 'no matching trusted Bob image installed'
-  platform=$("$D" image inspect --format '{{.Os}}/{{.Architecture}}' "$image")
   case $platform in linux/arm64|linux/amd64) ;; *) die 'unsupported Docker platform';; esac
-  [[ $expected == custom || $platform == "$expected" ]] || die 'trusted image architecture mismatch'
   build linux "${platform#*/}" "$tmp/linux"
   chmod 755 "$tmp/linux"
   opts=(--rm --platform "$platform" --pull=never --read-only --network none --log-driver none --cap-drop ALL

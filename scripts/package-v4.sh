@@ -8,6 +8,9 @@ tag=$(git describe --exact-match HEAD)
 [[ $tag =~ ^v4\.[0-9]+\.[0-9]+$ && -z $(git status --porcelain) ]]
 [[ $(go env GOHOSTOS)/$(go env GOHOSTARCH) == darwin/arm64 ]]
 [[ -s $pins && ! -L $pins ]]
+for arch in amd64 arm64; do
+  grep -Eq "^linux/$arch sha256:[a-f0-9]{64}$" "$pins"
+done
 mkdir -p "$dest"
 dest=$(cd "$dest" && pwd)
 tmp=$(mktemp -d)
@@ -22,7 +25,7 @@ for target in darwin-arm64 linux-arm64 linux-amd64; do
   base="AnB-$tag-$target"
   pkg="$tmp/$base"
   mkdir -p "$pkg/scripts/codecs" "$pkg/docs"
-  cp README.md SECURITY.md CHANGELOG.md LICENSE "$pkg/"
+  cp README.md SECURITY.md CHANGELOG.md LICENSE go.mod "$pkg/"
   cp -R docs/v4 docs/Architecture.html "$pkg/docs/"
   cp -R deploy skills "$pkg/"
   cp scripts/anb-vault-v4.sh "$pkg/scripts/"
