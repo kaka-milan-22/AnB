@@ -1,5 +1,7 @@
 # `alice exec` + `alice write` stderr Implementation Plan
 
+> Historical design. Since v3.7.0, `alice write` and `alice template` are Human-only. Earlier pipe examples are obsolete. See [migration](../../../CHANGELOG.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Ship `alice exec --env KEY=<agent-vault:k> -- <cmd> <args>` as the agent-safe execution path that resolves vault placeholders into the child's env and `syscall.Exec`s the child — alice's process disappears, plaintext never reaches alice's own stdout. Plus a band-aid: `alice write` confirmation lines route to stderr with a new `--quiet` flag.
@@ -537,13 +539,13 @@ In the same `main.go`, find the `usage()` function. The safe-command block curre
 In the same `main.go`, the package-doc block around line 7 lists the safe / sensitive / setup commands. The safe line currently reads:
 
 ```go
-//	safe (agent + human):     read  write  has  list  status
+//	safe (agent + human):     read  has  list  status
 ```
 
 Change to:
 
 ```go
-//	safe (agent + human):     read  write  has  list  status  exec
+//	safe (agent + human):     read  has  list  status  exec
 ```
 
 - [ ] **Step 5: Build + vet + fmt + full repo test**

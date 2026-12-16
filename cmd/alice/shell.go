@@ -9,14 +9,10 @@ import (
 
 	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
 	"github.com/kaka-milan-22/AnB/v3/internal/redact"
-	"github.com/kaka-milan-22/AnB/v3/internal/term"
 )
 
 // cmdShell — spawn an interactive sub-shell with --env values injected.
-// Analogous to `aws-vault exec`. TTY-gated (stdin + stderr must both be
-// terminals) instead of allowlisted: a human at the keyboard is the
-// implicit authorization. Agents and pipes are structurally locked out
-// because they can't fake a TTY pair.
+// Human-only. No exec allowlist applies inside the shell.
 //
 // Default cmd: argv after "--" if given, otherwise [$SHELL] with /bin/sh
 // fallback. The first element must be an absolute path (matches the
@@ -56,13 +52,7 @@ func cmdShell(args []string) error {
 		return fmt.Errorf("unexpected positional args before --: %v (put sub-shell args after --)", fs.Args())
 	}
 
-	// TTY-gate: both stdin (for the shell) and stderr (for prompts /
-	// status). If either is redirected, the operator isn't really
-	// "at the keyboard" — refuse and point them at alice exec.
-	if !term.StdinIsTTY() || !term.IsTTY(os.Stderr) {
-		return fmt.Errorf("alice shell requires both stdin and stderr to be interactive terminals " +
-			"(non-TTY callers should use `alice exec` with an allowlist entry)")
-	}
+	requireExportTTY("alice shell")
 
 	parsed, keySet, err := parseEnvFlag(envs.vals)
 	if err != nil {

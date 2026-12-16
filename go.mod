@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	github.com/btcsuite/btcd/btcec/v2 v2.5.0
+	github.com/creack/pty v1.1.24
 	github.com/tyler-smith/go-bip32 v1.0.0
 	github.com/tyler-smith/go-bip39 v1.1.0
 	golang.org/x/crypto v0.59.0

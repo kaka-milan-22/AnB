@@ -1,11 +1,9 @@
 // Command alice is AnB's client CLI — the agent-facing tool. It keeps only
 // ciphertext locally, runs the redaction engine, and asks Bob (over mTLS) to
-// encrypt/decrypt. Command surface mirrors agent-vault 0.5. Almost everything
-// is agent-safe; only the two commands that reveal plaintext stay TTY-only.
+// encrypt/decrypt. Agent-safe operations include metadata, redaction,
+// non-interactive set with a value source and allowlisted exec.
+// Human-only exports: write, template, get --reveal, shell and mnemonic output.
 //
-//	safe (agent + human):     read write has list status exec set get(metadata)
-//	                          rm import gen init scan template
-//	human-only (TTY):         get --reveal   shell
 //	setup:                    enroll  install-cert
 package main
 
@@ -42,10 +40,12 @@ func main() {
 	// Cheap (just a stat) when nothing to do; runs once per session.
 	// NOTE: This runs against the default dir before --dir is parsed (which
 	// happens inside each command function). Operators using a custom --dir
-	// will need to manually migrate that directory, or run alice once without
-	// --dir first. For v3.0 first ship this is acceptable — typical operators
-	// use the default dir; --dir is primarily for tests.
-	{
+	// can run ANB_ALICE_DIR=<dir> alice status to migrate it.
+	// Export commands must not touch files (even legacy rules) before
+	// checking their terminals. Other invocations still migrate on startup.
+	switch os.Args[1] {
+	case "write", "template", "get", "shell", "eth":
+	default:
 		dir := os.Getenv("ANB_ALICE_DIR")
 		if dir == "" {
 			if home, herr := os.UserHomeDir(); herr == nil {
@@ -100,7 +100,7 @@ func usage() {
 	const row = "  %-36s%s\n" // 2-space indent + aligned command column + description
 	w := os.Stderr
 	fmt.Fprint(w, "Usage: alice [options] <command>\n\n")
-	fmt.Fprint(w, "Keep your secrets hidden from AI agents.\n")
+	fmt.Fprint(w, "Human-only exports require TTYs on stdin, stdout and stderr. PTYs can satisfy this check.\n")
 	fmt.Fprint(w, "https://github.com/kaka-milan-22/AnB\n\n")
 
 	fmt.Fprint(w, "Options:\n")
@@ -110,21 +110,21 @@ func usage() {
 	fmt.Fprint(w, "\nCommands:\n")
 	fmt.Fprintf(w, row, "read <file>", "Read a file with secrets redacted (safe for agents)")
 	fmt.Fprintf(w, row, "redact", "Redact stdin → stdout (replace secret values with placeholders; safe for agents)")
-	fmt.Fprintf(w, row, "write [options] <file>", "Write a file, restoring <agent-vault:key> placeholders (safe for agents)")
+	fmt.Fprintf(w, row, "write [options] <file>", "Human-only: restore placeholders from --content or terminal input (Ctrl-D)")
 	fmt.Fprintf(w, row, "has <keys...>", "Check if secrets exist in the vault (safe for agents)")
 	fmt.Fprintf(w, row, "list [-ns NAME | -a] [-l] [--json] [glob]", "List secret key names; -l adds length/strength/master-key columns; glob filters (safe)")
 	fmt.Fprintf(w, row, "status [--json]", "Show enrollment and Bob reachability/unlock state (safe for agents)")
-	fmt.Fprintf(w, row, "exec [--env KEY=V]... -- <cmd>", "Resolve <agent-vault:k> in --env values, syscall.Exec the child (safe for agents)")
+	fmt.Fprintf(w, row, "exec [--env KEY=V]... -- <cmd>", "Agent-safe: inject placeholders into an allowlisted child")
 	fmt.Fprintf(w, row, "set [options] <key>", "Store a secret (safe; non-TTY needs --from-env/--stdin/--generate)")
-	fmt.Fprintf(w, row, "get [options] <key>", "View metadata (safe); --json for scripts; --reveal prints the value (TTY only)")
+	fmt.Fprintf(w, row, "get [options] <key>", "Agent-safe metadata (--json optional). Human-only: --reveal")
 	fmt.Fprintf(w, row, "desc <key> [text] [--clear]", "Show/set/clear a secret's description (local metadata only)")
 	fmt.Fprintf(w, row, "rm <key|glob>... [--yes]", "Remove one or more secrets (globs allowed; safe for agents with --yes)")
 	fmt.Fprintf(w, row, "import [options] <file>", "Import secrets from a .env file (safe for agents with --yes)")
 	fmt.Fprintf(w, row, "gen [options]", "Generate random passwords: --style apple|full|passphrase|pin|aes256 (safe)")
 	fmt.Fprintf(w, row, "init", "Initialize a new vault (safe for agents)")
 	fmt.Fprintf(w, row, "scan [options] <file>", "Audit a file for secrets (safe for agents)")
-	fmt.Fprintf(w, row, "template [opts] <src> <dst>", "Render <src>'s placeholders into <dst> with mode/owner (safe for agents)")
-	fmt.Fprintf(w, row, "shell [--env K=V]... [-- shell]", "Sub-shell with --env injected; TTY-only (human only)")
+	fmt.Fprintf(w, row, "template [opts] <src> <dst>", "Human-only: render placeholders atomically with mode/owner")
+	fmt.Fprintf(w, row, "shell [--env K=V]... [-- shell]", "Human-only: sub-shell with --env injected, no allowlist")
 	fmt.Fprintf(w, row, "rekey-status", "Show per-K-version entry counts in vault.json (local)")
 	fmt.Fprintf(w, row, "rekey [--reason R]", "Force-migrate every vault entry to Bob's current K version")
 	fmt.Fprintf(w, row, "backfill-meta [--reason R]", "Populate lenBytes/entropyBits/keyEpoch for pre-existing secrets (measures only, never reveals)")
@@ -142,7 +142,20 @@ func usage() {
 // dirFlag registers --dir on fs and returns a pointer resolved at use time.
 func dirFlag(fs *flag.FlagSet) *string { return fs.String("dir", "", "alice state dir") }
 
-func newFS(name string) *flag.FlagSet { return flag.NewFlagSet(name, flag.ExitOnError) }
+func newFS(name string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ExitOnError)
+	switch name {
+	case "write", "template", "shell", "get", "eth new", "eth show":
+		fs.Usage = func() {
+			fmt.Fprintf(fs.Output(), "Usage of alice %s:\nHuman-only exports require TTYs on stdin, stdout and stderr.\n", name)
+			if name == "write" {
+				fmt.Fprintln(fs.Output(), "Enter text on the terminal (Ctrl-D to finish) or use --content. For files use alice template <src> <dst>.")
+			}
+			fs.PrintDefaults()
+		}
+	}
+	return fs
+}
 
 // parse handles flags interspersed with positionals (stdlib flag stops at the
 // first non-flag arg). It repeatedly parses, collecting positionals in order,
@@ -187,14 +200,17 @@ func loadClient(s *localvault.Store) (*client.Client, *localvault.Config, error)
 
 func requireTTY(cmd string) {
 	if !term.StdinIsTTY() {
-		fmt.Fprintf(os.Stderr, "✗ %q requires an interactive terminal (TTY).\n  It handles secret values and cannot be run programmatically.\n", cmd)
+		fmt.Fprintf(os.Stderr, "✗ %s is Human-only: stdin must be an interactive terminal (TTY).\n", cmd)
 		os.Exit(1)
 	}
 }
 
-func requireStdoutTTY(cmd string) {
-	if !term.StdoutIsTTY() {
-		fmt.Fprintf(os.Stderr, "✗ %q requires an interactive terminal (stdout TTY).\n  Cannot pipe or redirect secret values.\n", cmd)
+// A PTY can satisfy these checks. They prevent accidental non-interactive
+// exports without authenticating the person controlling the terminal.
+func requireExportTTY(cmd string) {
+	requireTTY(cmd)
+	if !term.StdoutIsTTY() || !term.IsTTY(os.Stderr) {
+		fmt.Fprintf(os.Stderr, "✗ %s is Human-only: stdout and stderr must be interactive terminals (TTY).\n", cmd)
 		os.Exit(1)
 	}
 }

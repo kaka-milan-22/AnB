@@ -76,7 +76,7 @@ func cmdEthNew(args []string) error {
 	words := fs.Int("words", 24, "mnemonic word count (12 or 24)")
 	name := fs.String("name", ethDefaultName, "vault entry name to store the mnemonic under")
 	parse(fs, args)
-	requireTTY("alice eth new")
+	requireExportTTY("alice eth new")
 
 	if !keyname.Valid(*name) {
 		return fmt.Errorf("invalid --name %q (use key or namespace.key)", *name)
@@ -176,7 +176,7 @@ func cmdEthShow(args []string) error {
 	*name = keyname.Canonical(*name)
 
 	if *reveal {
-		requireStdoutTTY("alice eth show --reveal-mnemonic")
+		requireExportTTY("alice eth show --reveal-mnemonic")
 	}
 
 	s := localvault.Open(*dir)
@@ -451,7 +451,7 @@ func loadMnemonic(dir, name string) (string, error) {
 
 // printWords pretty-prints a mnemonic in numbered groups of 4 so paper
 // transcription is hard to misread. Output is for TTY consumption only;
-// callers wrap this in a TTY check or accept that the words go to stdout.
+// callers must require an interactive terminal before acquiring the words.
 func printWords(mnemonic string) {
 	words := strings.Fields(mnemonic)
 	for i := 0; i < len(words); i += 4 {

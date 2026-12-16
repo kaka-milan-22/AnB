@@ -1,5 +1,5 @@
 // Package term centralizes interactive-terminal handling: TTY detection (the
-// structural gate that keeps agents out of sensitive commands) and masked
+// check for interactive I/O, not proof of human control) and masked
 // password entry. Prompts go to stderr so stdout stays clean for piping.
 package term
 

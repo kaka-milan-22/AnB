@@ -1,5 +1,7 @@
 # `alice exec` default-deny allowlist + v1.4 review followups Implementation Plan
 
+> Historical design. Since v3.7.0, `alice write` and `alice template` are Human-only. Earlier pipe examples are obsolete. See [migration](../../../CHANGELOG.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Ship v2.0.0: `alice exec` becomes default-deny via a strict (cmd, args, env_keys) allowlist at `~/.anb/alice/exec-allowlist.json`. Missing file → hard-deny with init hint. Missing match → hard-deny with copy-paste-ready JSON. Bundled: `parseEnvFlag` rejects empty `--env KEY=`; README Trust boundary discloses the same-uid env channel.

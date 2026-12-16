@@ -53,11 +53,6 @@ func cmdSet(args []string) error {
 		}
 	})
 
-	// --stdin reads the value from a pipe; stdout only carries the "✓ Saved"
-	// confirmation, NOT the secret. No TTY required — scripts and CI can
-	// drive `alice set --stdin --force <key>` programmatically. Other paths
-	// (interactive prompt, --generate, --from-env) still need a full TTY
-	// either to read the value (prompt) or to handle the overwrite confirm.
 	// Non-interactive callers (agents/CI) need an explicit value source — we
 	// can't prompt without a TTY. Authorization is still enforced by Bob's
 	// encrypt authz; overwrites need --force when there's no TTY to confirm.
@@ -210,7 +205,7 @@ func confirmOverwrite(key string, e localvault.SecretEntry, force bool) (bool, e
 }
 
 // get <key> [--reveal] [--reason "..."] — metadata, or the value (human only,
-// stdout TTY). --reason is logged in Bob's ALLOW audit line; audit-only, not
+// interactive TTYs). --reason is logged in Bob's ALLOW audit line; audit-only, not
 // authorized on.
 func cmdGet(args []string) error {
 	fs := newFS("get")
@@ -221,6 +216,9 @@ func cmdGet(args []string) error {
 	pos := parse(fs, args)
 	if len(pos) != 1 {
 		return fmt.Errorf("usage: alice get <key> [--reveal | --json] [--reason R]")
+	}
+	if *reveal {
+		requireExportTTY("alice get --reveal")
 	}
 	if *reveal && *asJSON {
 		return fmt.Errorf("--reveal and --json are mutually exclusive (--json is metadata only)")
@@ -259,7 +257,6 @@ func cmdGet(args []string) error {
 		return nil
 	}
 	if *reveal {
-		requireStdoutTTY("alice get --reveal")
 		cl, _, err := loadClient(s)
 		if err != nil {
 			return err

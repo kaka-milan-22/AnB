@@ -26,8 +26,10 @@ api_token: <agent-vault:stripe-key>      # never the real value
 $ alice get stripe-key --reveal          # refuses when stdout is piped
 ```
 
-An agent that can allocate a PTY can satisfy the TTY check. See the
-[trust boundary](#trust-boundary-read-this) for deployment assumptions.
+**Breaking change in v3.7.0.** Direct exports require an interactive terminal
+on stdin, stdout and stderr. This is Defense in Depth against non-interactive
+misuse. Agents can allocate PTYs, so the check cannot distinguish a human from
+an agent. See [migration](CHANGELOG.md) and [security boundaries](SECURITY.md).
 
 > **Successor to [agent-vault](https://www.npmjs.com/package/@kaka-milan-22/agent-vault)**
 > (TypeScript): same command surface and redaction model, but key custody is
@@ -82,18 +84,16 @@ request against it (like Kubernetes client-cert auth).
   unvaulted tokens with `<agent-vault:key>` / `<agent-vault:UNVAULTED:sha256:…>`
   placeholders; `write` restores them. Secret values never appear in `read`/`scan`
   output.
-- **Agent-safe by default** — almost every command works without a TTY (`read`,
-  `write`, `exec`, `template`, `scan`, `set`, `import`, `rm`, …). Only the two
-  that expose a *raw value* (`get --reveal`) or an *un-gated injection shell*
-  (`shell`) require an interactive terminal. Bob authorizes secret operations
-  per identity.
+- **Human-only exports** — `write`, `template`, `get --reveal`, `shell`,
+  `eth new` and `eth show --reveal-mnemonic` require three TTY streams.
+  Agents can inspect metadata, scan, read redacted files and store secrets
+  with an explicit value source.
 - **Agent-safe exec (operator-allowlisted)** — `alice exec --env KEY=<agent-vault:k> -- <cmd> <args>`
   is default-deny since v2.0.0. Operator pre-blesses exact
   Go RE2 regex rules in `~/.anb/alice/exec-allowlist.rules`.
   Matched invocations resolve placeholders into the child's env and
   `syscall.Exec` the child without further prompting (agent-autonomous);
-  rules carry an optional env-subset column and label. Companion: `alice write --quiet`
-  routes status lines to stderr.
+  rules carry an optional env-subset column and label.
 - **Post-quantum mTLS** — Alice and Bob require TLS 1.3 with the hybrid
   X25519MLKEM768 key exchange. Both endpoints verify the peer against the AnB
   private CA and require ML-DSA-65 public keys and signatures throughout the
@@ -161,11 +161,11 @@ protect the endpoints:
 
 ## Install
 
-Building v3.6.0 requires **Go 1.27.4 or later**. Install both commands from the same tag:
+Building v3.7.0 requires **Go 1.27.5 or later**. Existing v3.6.2 deployments only need the Alice update. For a fresh install run both commands.
 
 ```sh
-go install github.com/kaka-milan-22/AnB/v3/cmd/bob@v3.6.0
-go install github.com/kaka-milan-22/AnB/v3/cmd/alice@v3.6.0
+go install github.com/kaka-milan-22/AnB/v3/cmd/bob@v3.7.0
+go install github.com/kaka-milan-22/AnB/v3/cmd/alice@v3.7.0
 ```
 
 After install, `alice version` / `bob version` (also `-V` / `--version`)
@@ -257,8 +257,9 @@ Then use it three ways — pick by *who* runs the command:
 alice exec --env GH_TOKEN='<agent-vault:gh-pat>' \
   -- /opt/homebrew/bin/gh api user
 
-# (b) render a file in a private directory; use alice template for atomic replacement.
-printf 'token: <agent-vault:gh-pat>\n' | alice write ./config.yaml
+# (b) human at a terminal, in a private directory
+alice write ./config.yaml --content 'token: <agent-vault:gh-pat>'
+# For an existing template, use alice template ./config.tpl ./config.yaml
 
 # (c) human one-off: reveal the value (TTY required)
 alice get gh-pat --reveal
@@ -266,8 +267,8 @@ alice get gh-pat --reveal
 
 **For AI agents:** install the bundled skill at `skills/anb-secrets/` into your
 agent (`~/.claude/skills/` or a project's `.claude/skills/`). It teaches the
-agent to use `list`/`read`/`write`/`exec` with `<agent-vault:KEY>` placeholders
-instead of trying to read plaintext — the full non-TTY command surface.
+agent to use metadata, redacted reads and allowlisted `exec`. Leave file
+rendering to the operator.
 
 ---
 
@@ -432,12 +433,11 @@ $ gh api user
 $ gh issue list --repo foo/bar
 $ exit
 
-# (c) Operator one-off — pipe or inline expansion, no sub-shell.
-GH_TOKEN=$(alice get gh-pat --reveal) gh api user
+# (c) Operator viewing a value directly on the terminal
+alice get gh-pat --reveal
 
-# agents use the safe commands — secrets stay redacted
+# Agent reading a file
 alice read config.yaml           # secret values → <agent-vault:key>
-echo 'token: <agent-vault:stripe-key>' | alice write config.yaml
 
 # audit a file for vaulted + unvaulted secrets
 alice scan config.yaml
@@ -462,9 +462,7 @@ scripts/migrate-from-agent-vault.sh             # migrate
 It bulk-imports all keys (restores `<agent-vault:key>` placeholders into a
 temp file, runs `alice import --min-length 1`, then `rm -P`s it). Key
 names are preserved, so existing `<agent-vault:key>` placeholders keep resolving.
-It migrates only — it never uninstalls or deletes agent-vault. (A direct
-`agent-vault get --reveal | alice set --stdin` pipe can't work: both tools refuse
-when stdout isn't a TTY, which is why the script routes through a temp file.)
+It migrates only — it never uninstalls or deletes agent-vault. `alice set --stdin` accepts piped input, but the legacy reveal command requires a terminal.
 
 ---
 
@@ -487,12 +485,11 @@ when stdout isn't a TTY, which is why the script routes through a temp file.)
 ### alice — agent-safe (no TTY required)
 
 These commands can run without a TTY. `exec` passes resolved values to the
-program through its environment. `write` and `template` restore them into files.
+allowlisted program through its environment. Review child output and logging.
 
 | Command | Description |
 |---|---|
 | `alice read <file>` | Print the file with secrets redacted |
-| `alice write <file> [--content C] [--quiet]` | Restore `<agent-vault:…>` placeholders (stdin if no `--content`) |
 | `alice has <keys...> [--json]` | Check existence (local metadata) |
 | `alice list [-ns NAME or -a] [-l] [--json] [glob]` | List stored key names. `-l` adds length/strength/master-key-version columns; a glob filters names. |
 | `alice status` | Enrollment + Bob reachability/unlock state |
@@ -503,7 +500,6 @@ program through its environment. `write` and `template` restore them into files.
 | `alice backfill-meta [--reason R]` | Populate length/strength/master-key-version for pre-existing secrets — decrypts to **measure** only (never reveals); leaves set/updated times. |
 | `alice completion <zsh\|bash>` | Print a shell completion script (completes commands + existing key names) |
 | `alice exec [--env KEY=V]... [--reason R] [--show-match-string] -- <cmd> [args...]` | Match `~/.anb/alice/exec-allowlist.rules` (Go RE2); on hit, resolve placeholders and `syscall.Exec` the child. Default-deny; cmd must be an absolute path. `--show-match-string` prints the canonical match string. |
-| `alice template <src> <dst> [--mode 0600] [--owner u:g] [--reason R]` | Render `<src>`'s placeholders into `<dst>` (atomic; explicit mode/owner; decrypts only referenced keys). See "Templating". |
 | `alice set <key> (--from-env V \| --stdin \| --generate) [--desc D] [--style S] [-l N] [--force]` | Store/rotate a secret (encrypted by Bob). **Non-TTY needs a value source**; `--force` to overwrite. Authorized by Bob's per-identity authz. |
 | `alice gen [--style S] [-l N] [-n N]` | Generate & print random password(s) — see below |
 | `alice import <file> --yes [--min-length N]` | Bulk-import a `.env` (`--yes` required when non-interactive) |
@@ -512,10 +508,16 @@ program through its environment. `write` and `template` restore them into files.
 
 ### alice — human-only (TTY required)
 
-Only the two commands that expose a raw value or an un-gated injection shell:
+Keep stdin, stdout and stderr attached to terminals. Piping, redirection and
+command substitution fail. For `write`, enter text then press Ctrl-D on an
+empty line, or pass placeholders via `--content`. New files use mode 0600.
+Existing files retain their permissions. Prefer `template` for atomic replacement.
 
 | Command | Description |
 |---|---|
+| `alice write <file> [--content C] [--quiet]` | Restore `<agent-vault:…>` placeholders (terminal input if no `--content`) |
+| `alice template <src> <dst> [--mode 0600] [--owner u:g] [--reason R]` | Render `<src>`'s placeholders into `<dst>` (atomic; explicit mode/owner; decrypts only referenced keys). See "Templating". |
+| `alice eth new` / `alice eth show --reveal-mnemonic` | Display mnemonic words. Address-only queries remain scriptable. |
 | `alice get <key> --reveal [--reason R]` | Print the secret **value** — gated to a TTY (can't pipe/redirect). `--reason` logged in Bob's ALLOW line. |
 | `alice shell [--env K=V]... [--reason R] [-- shell args...]` | Interactive sub-shell with `--env` injected; **no allowlist**, so TTY-only; sets `ALICE_SHELL=1`. See "Sub-shell". |
 
@@ -539,8 +541,7 @@ Flags may appear before or after positional arguments.
 
 ## Generating passwords
 
-`alice gen` prints fresh random passwords (stdout must be a TTY, so it can't be
-piped or captured); `alice set <key> --generate` generates one and stores it
+`alice gen` prints fresh random passwords to stdout and supports pipes. `alice set <key> --generate` generates one and stores it
 **without ever printing it**. Both take `--style` and `-l`; `gen` also takes `-n`.
 
 | `--style`    | `-l` controls     | default | range |
@@ -1017,8 +1018,7 @@ jq -c 'select((.keys // [.key] // []) | index("stripe-key"))' "$LOG"
 
 Bob caps each identity's decrypt-class requests (`decrypt` + `decryptMany`).
 Default is **100 ops/minute** (built-in); operators can override per identity
-in `authz.json`. Encrypt and Status are not limited (`encrypt` is operator-TTY
-driven via `alice set`; `status` is cheap).
+in `authz.json`. Encrypt and Status are not rate limited.
 
 ```json
 {
@@ -1070,7 +1070,7 @@ plaintext secrets to disk.
 `alice shell [--env K=V]... [--reason R] [-- shell-cmd args...]` spawns an
 interactive sub-shell with `--env` values (placeholder-restored) injected,
 plus `ALICE_SHELL=1` so your rc files can change PS1 to mark the session.
-TTY-only (stdin + stderr must both be terminals); no allowlist gate.
+Human-only (stdin, stdout and stderr must all be terminals). No allowlist applies.
 
 ```sh
 alice shell --env GH_TOKEN='<agent-vault:gh-pat>'
@@ -1081,25 +1081,19 @@ $ gh api user
 …
 ```
 
-Why no allowlist (unlike `alice exec`)? The TTY gate already excludes agents
-structurally — they can't fake a TTY pair — so the allowlist would only add
-friction for the operator who is, by virtue of being at the keyboard, the
-authorization. Audit reason defaults to `[shell]` when `--reason` isn't given.
+The operator is responsible for all child commands. A PTY can satisfy the checks. Audit reason defaults to `[shell]` when `--reason` isn't given.
 
 ---
 
 ## Choosing between `alice exec`, `alice shell`, and `alice get`
 
-AnB gives you three ways to deliver a vault secret to a process. They look
-similar from the outside; they differ in **who can use them** and **what review
-gate they pass through**. Picking the wrong one creates either security gaps
-(no review) or operator pain (review on every iteration).
+Choose the path based on whether you need automation, an interactive session or visual inspection.
 
 | Path | Who | Review gate | When to reach for it |
 |---|---|---|---|
 | **`alice exec --env KEY=<agent-vault:k> -- cmd args...`** | Agent **or** operator; non-TTY OK | **Allowlist** — Go RE2 regex per line in `exec-allowlist.rules`; first-miss prompts on TTY, hard-denies otherwise | Scripts, agents, CI, cron — anything that runs without a human at the keyboard. The allowlist is the only thing reviewing argv when no human is. |
-| **`alice shell --env KEY=<agent-vault:k>`** | Operator only (TTY required on stdin + stderr) | **TTY gate** — agents can't fake it | Interactive batch work: encrypting a folder of files, running 50 `kubectl` calls with a token, an afternoon of `gh` API exploration. One bless, many commands, env evaporates on `exit`. |
-| **`alice get <name> --reveal`** piped to a tool | Operator only (TTY required) | **TTY gate** | One-off command that reads its key from stdin or a single positional arg. Or `KEY=$(alice get name --reveal) cmd …` for one-line env injection without spawning a sub-shell. |
+| **`alice shell --env KEY=<agent-vault:k>`** | Operator only | **TTY on all three streams** | Interactive batch work: encrypting a folder of files, running 50 `kubectl` calls with a token, an afternoon of `gh` API exploration. One bless, many commands, env evaporates on `exit`. |
+| **`alice get <name> --reveal`** | Operator only | **TTY on all three streams** | Inspect a value on the terminal. Use allowlisted exec for automation. |
 
 ### Why the allowlist isn't a universal answer
 
@@ -1126,8 +1120,8 @@ $ exit
 ```
 
 ```sh
-# One-off operator command — pipe directly, no sub-shell needed.
-ENCIPHERR_KEY=$(alice get encipherr-key --reveal) encipherr encrypt file foo.txt
+# Operator inspection only
+alice get encipherr-key --reveal
 ```
 
 ```sh
@@ -1142,12 +1136,7 @@ alice exec --env 'GH_TOKEN=<agent-vault:gh-pat>' \
 
 ### A pitfall to avoid
 
-Don't pipe `yes |` into `alice exec` to clear allowlist prompts in bulk —
-that's the reflex-yes failure mode, and it bypasses the protection allowlists
-exist to provide. If you're doing enough iteration to be tempted, the right
-move is to drop out of `alice exec` and use `alice shell` instead. The TTY
-gate is doing the actual security work; the allowlist is the agent-specific
-half of the same gate.
+Review allowlist prompts individually. Operators may use `alice shell` for interactive work. Never automate approvals or use a PTY to work around a refusal.
 
 ---
 
@@ -1317,11 +1306,12 @@ encrypted, node-authenticated transport beneath the application-layer mTLS.
 ```sh
 go test ./...        # unit + library-level e2e over real loopback mTLS
 go vet ./...
+go test -race ./...
 gofmt -l .
 ```
 
 `e2e/full_test.go` exercises the whole stack (set → read/redact → write/restore,
-locked refusal) against a real Bob over mTLS.
+locked refusal) against a real Bob over mTLS. `e2e/export_test.go` covers PTYs, partial redirection, untouched files and zero connections to a mock Bob on denial.
 
 ---
 

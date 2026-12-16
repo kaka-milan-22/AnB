@@ -269,7 +269,7 @@
     <h2><span class="num">03</span>How the core operations flow</h2>
     <p>Every operation that touches the master key is a single authenticated round-trip to Bob. The key — and full-vault decryption power — stays on Bob.</p>
 
-    <div class="flowtitle">set &lt;key&gt; — store a secret (human, TTY)</div>
+    <div class="flowtitle">set &lt;key&gt; — store a secret (interactive or explicit value source)</div>
     <div class="flow">
       <div class="step"><span>Alice reads the value (prompt / <b>--from-env</b> / <b>--stdin</b>) and sends the <b>plaintext</b> to Bob.</span></div>
       <div class="step"><span>Bob checks authorization for the key, <b>encrypts</b> under the master key, returns the ciphertext.</span></div>
@@ -283,7 +283,7 @@
       <div class="step"><span>Alice replaces known values + high-entropy tokens with <code>&lt;agent-vault:key&gt;</code> placeholders and prints the redacted file.</span></div>
     </div>
 
-    <div class="flowtitle">write &lt;file&gt; — restore placeholders (safe, agent-callable)</div>
+    <div class="flowtitle">write &lt;file&gt; — restore placeholders (Human-only, all three streams must be TTYs)</div>
     <div class="flow">
       <div class="step"><span>Alice extracts referenced placeholders, fetches just those ciphertexts, decrypts them via Bob.</span></div>
       <div class="step"><span>Placeholders are substituted with real values; unknown keys fail closed with a clear error.</span></div>
@@ -298,7 +298,7 @@
       <div class="card feat"><h3><span class="dot" style="background:var(--teal)"></span>Oracle, not key release</h3><p>Bob encrypts/decrypts on request and returns only the result. The master key is never handed out, so a transient connection can't yield offline decryption of copied ciphertext.</p></div>
       <div class="card feat"><h3><span class="dot" style="background:var(--blue)"></span>Mutual TLS, private CA</h3><p>Bob mints its own CA, server cert, and signs each client CSR. No public CA, no ACME. The client cert's CommonName is the caller's identity — Kubernetes-style.</p></div>
       <div class="card feat"><h3><span class="dot" style="background:var(--violet)"></span>Redaction engine</h3><p>Faithful port of agent-vault: known-value masking plus high-entropy / pattern detection of <em>unvaulted</em> secrets, with sha256-keyed write-back restore.</p></div>
-      <div class="card feat"><h3><span class="dot" style="background:var(--amber)"></span>Safe / sensitive split</h3><p>Agents run safe commands without a TTY; <code>set</code> / <code>get --reveal</code> require an interactive terminal, so plaintext exfiltration is structurally blocked.</p></div>
+      <div class="card feat"><h3><span class="dot" style="background:var(--amber)"></span>Safe / sensitive split</h3><p>Use allowlisted <code>exec</code> for automation. Human-only exports require TTYs on stdin, stdout and stderr. This is Defense in Depth. Agents can create PTYs and pass these checks.</p></div>
       <div class="card feat"><h3><span class="dot" style="background:var(--teal)"></span>Per-identity authorization</h3><p>Map each identity to allowed key prefixes. Every request is authorized and audit-logged.</p></div>
       <div class="card feat"><h3><span class="dot" style="background:var(--blue)"></span>Hardened key custody</h3><p>Master key wrapped with Argon2id at rest, <code>mlock</code>'d in memory, core dumps disabled, <code>PR_SET_DUMPABLE=0</code> on Linux, zeroized on idle TTL or shutdown.</p></div>
     </div>
@@ -344,13 +344,13 @@
       <thead><tr><th>Command</th><th>Class</th><th>Purpose</th></tr></thead>
       <tbody>
         <tr><td>alice read &lt;file&gt;</td><td><span class="tag safe">safe</span></td><td>Print a file with secrets redacted</td></tr>
-        <tr><td>alice write &lt;file&gt;</td><td><span class="tag safe">safe</span></td><td>Restore <code>&lt;agent-vault:…&gt;</code> placeholders</td></tr>
+        <tr><td>alice write / template / shell / mnemonic output</td><td><span class="tag sens">Human-only</span></td><td>Render files, inject into a shell or display mnemonic words</td></tr>
         <tr><td>alice has &lt;keys…&gt;</td><td><span class="tag safe">safe</span></td><td>Check existence (local metadata)</td></tr>
         <tr><td>alice list</td><td><span class="tag safe">safe</span></td><td>List all stored key names</td></tr>
         <tr><td>alice status</td><td><span class="tag safe">safe</span></td><td>Enrollment + Bob reachability / unlock state</td></tr>
-        <tr><td>alice set &lt;key&gt;</td><td><span class="tag sens">sensitive</span></td><td>Store a secret (encrypted by Bob)</td></tr>
-        <tr><td>alice get &lt;key&gt; --reveal</td><td><span class="tag sens">sensitive</span></td><td>Show metadata, or the value</td></tr>
-        <tr><td>alice rm / import / init / scan</td><td><span class="tag sens">sensitive</span></td><td>Remove · bulk .env import · init vault · audit a file</td></tr>
+        <tr><td>alice set &lt;key&gt;</td><td><span class="tag safe">safe</span></td><td>Supply --stdin, --from-env or --generate for automation</td></tr>
+        <tr><td>alice get &lt;key&gt; --reveal</td><td><span class="tag sens">Human-only</span></td><td>Display plaintext on a terminal</td></tr>
+        <tr><td>alice get / scan / audit / exec</td><td><span class="tag safe">safe</span></td><td>Metadata, redacted scans, audits and allowlisted execution</td></tr>
         <tr><td>bob ca init / init / serve</td><td class="muted">operator</td><td>Create CA · wrap master key + server cert · run the oracle</td></tr>
         <tr><td>bob sign-csr &lt;csr&gt;</td><td class="muted">operator</td><td>Sign an Alice CSR → client cert</td></tr>
       </tbody>
@@ -376,7 +376,7 @@ alice status                                <span class="c"># → Bob status: un
 <span class="c"># 3 · daily use</span>
 alice set stripe-key                        <span class="c"># human stores (Bob encrypts)</span>
 alice read config.yaml                       <span class="c"># agent reads — values redacted</span>
-echo 'token: &lt;agent-vault:stripe-key&gt;' | alice write config.yaml</pre>
+alice write config.yaml --content 'token: &lt;agent-vault:stripe-key&gt;'  # Human-only</pre>
   </section>
 
   <footer>

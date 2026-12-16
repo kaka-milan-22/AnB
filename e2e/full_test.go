@@ -700,7 +700,7 @@ func TestAliceKeyNamespaces(t *testing.T) {
 	}
 	// Resolve a pre-namespace ciphertext and the new ciphertext in one batch.
 	path := filepath.Join(h.tmpDir, "rendered")
-	run(true, "write", path, "--content", "<agent-vault:default.eth>|<agent-vault:kaka.eth>")
+	h.interactive(t, "", "write", path, "--content", "<agent-vault:default.eth>|<agent-vault:kaka.eth>")
 	if got := readFile(t, path); got != "legacy fixture|namespace fixture" {
 		t.Fatalf("placeholder round-trip = %q", got)
 	}

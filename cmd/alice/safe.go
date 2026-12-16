@@ -82,13 +82,14 @@ func printCatN(redacted, raw string) {
 	}
 }
 
-// write <file> — restore <agent-vault:key> placeholders (safe for agents).
+// write <file> — restore <agent-vault:key> placeholders (Human-only).
 func cmdWrite(args []string) error {
 	fs := newFS("write")
 	dir := dirFlag(fs)
 	contentFlag := fs.String("content", "", "file content with <agent-vault:key> placeholders")
-	quiet := fs.Bool("quiet", false, "suppress status lines on stderr; restored content still goes to stdout/target")
+	quiet := fs.Bool("quiet", false, "suppress status lines on stderr; the target file still receives plaintext")
 	pos := parse(fs, args)
+	requireExportTTY("alice write")
 	if len(pos) != 1 {
 		return fmt.Errorf("usage: alice write <file> [--content C]")
 	}

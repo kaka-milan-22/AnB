@@ -1,5 +1,7 @@
 # Design: `alice exec` + `alice write` stderr routing
 
+> Historical design. Since v3.7.0, `alice write` and `alice template` are Human-only. Earlier pipe examples are obsolete. See [migration](../../../CHANGELOG.md).
+
 **Target**: v1.4.0
 **Date**: 2026-05-28
 **Status**: Approved, pending implementation plan.

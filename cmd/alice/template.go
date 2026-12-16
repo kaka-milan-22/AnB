@@ -13,14 +13,8 @@ import (
 )
 
 // template <src> <dst> — render <src>'s <agent-vault:k> placeholders into
-// <dst> with explicit mode (and optional owner). Deploy-style sibling of
-// `alice write`: where `write` is a pipe-friendly stdin→file convenience,
-// `template` is "source file → target path with the perms you want".
-// Atomic write (tmp + rename) so a half-written secrets file never appears.
-//
-// Human-only (TTY required) — writes plaintext secrets to disk; the same
-// rationale that gates `alice set`. --owner usually needs root, which is
-// another reason an operator should be present.
+// <dst> with explicit mode and optional owner. Human-only, like write.
+// Atomic write (tmp + rename) keeps partial output out of the target.
 func cmdTemplate(args []string) error {
 	fs := newFS("template")
 	dir := dirFlag(fs)
@@ -28,6 +22,7 @@ func cmdTemplate(args []string) error {
 	ownerFlag := fs.String("owner", "", `chown the result to "user:group" (e.g. "myapp:myapp" or "501:20"); requires root`)
 	reason := fs.String("reason", "", `audit-only "why"; logged in Bob's ALLOW line`)
 	pos := parse(fs, args)
+	requireExportTTY("alice template")
 	if len(pos) != 2 {
 		return fmt.Errorf("usage: alice template <src> <dst> [--mode 0600] [--owner u:g] [--reason R]")
 	}
