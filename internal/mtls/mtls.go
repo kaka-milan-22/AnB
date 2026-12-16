@@ -4,6 +4,9 @@
 package mtls
 
 import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -80,4 +83,18 @@ func ClientConfig(clientCertPEM, clientKeyPEM, caPEM []byte, serverName string) 
 	cfg.RootCAs = pool
 	cfg.ServerName = serverName
 	return cfg, nil
+}
+
+// SignerClient uses a non-exporting human key. Bob's entire chain still
+// passes the ordinary ML-DSA checks.
+func SignerClient(leaf *x509.Certificate, key crypto.Signer, roots []byte, name string) (*tls.Config, error) {
+	pool, e := caPool(roots)
+	if e != nil {
+		return nil, e
+	}
+	pk, ok := leaf.PublicKey.(*ecdsa.PublicKey)
+	if !ok || pk.Curve != elliptic.P256() || !pk.Equal(key.Public()) || leaf.SignatureAlgorithm != x509.MLDSA65 {
+		return nil, errors.New("invalid human leaf or key")
+	}
+	return &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{leaf.Raw}, Leaf: leaf, PrivateKey: key}}, RootCAs: pool, ServerName: name, MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768}, VerifyConnection: verifyChain}, nil
 }

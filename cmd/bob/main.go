@@ -5,11 +5,12 @@
 //	bob sign-csr <csr.pem> [--out f] [--ttl-days N]   sign an Alice CSR → client cert
 //	bob serve [--addr :8443]                     unlock (operator password) + mTLS oracle
 //
-// State lives in --dir (default ~/.anb/bob or $ANB_BOB_DIR):
-// ca.crt/ca.key, server.crt/server.key, envelope.json, authz.json.
+// State lives in --dir (default ~/.anb-v4/bob or $ANB_BOB_DIR):
+// ca.crt/ca.key, server.crt/server.key, envelope.json, policy.json, vault.json.
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -22,7 +23,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v3/internal/authz"
+	"github.com/kaka-milan-22/AnB/v3/internal/access"
 	"github.com/kaka-milan-22/AnB/v3/internal/ca"
 	"github.com/kaka-milan-22/AnB/v3/internal/crypto"
 	"github.com/kaka-milan-22/AnB/v3/internal/keystore"
@@ -35,20 +36,14 @@ import (
 
 const pairCodeTTL = 10 * time.Minute
 
-const authzExampleJSON = `{
-  "rules": {
-    "alice-laptop": ["*"],
-    "agent-ci":     ["ci-", "deploy-"]
-  }
-}
-`
-
 func main() {
 	if len(os.Args) < 2 {
 		usage()
 	}
 	var err error
 	switch os.Args[1] {
+	case "sign-human", "revoke", "policy-apply", "policy-check", "inspect", "migrate-v4":
+		err = cmdAccess(os.Args[1], os.Args[2:])
 	case "ca":
 		err = cmdCA(os.Args[2:])
 	case "init":
@@ -91,6 +86,7 @@ func usage() {
 	fmt.Fprintf(w, row, "-h, --help", "display help for command")
 	fmt.Fprintf(w, row, "-V, --version", "print version and exit")
 
+	fmt.Fprintln(w, "v4: policy-check FILE | policy-apply FILE | inspect CERT | revoke ID | sign-human CSR --spki HEX --out FILE | migrate-v4 SOURCE_DIR")
 	fmt.Fprint(w, "\nCommands:\n")
 	fmt.Fprintf(w, row, "ca init [options]", "Create the private CA — the trust root for everyone")
 	fmt.Fprintf(w, row, "init [options]", "Generate + wrap the master key, mint the server cert")
@@ -101,7 +97,7 @@ func usage() {
 	fmt.Fprintf(w, row, "list-keys", "Show K versions in envelope.json (no password needed).")
 	fmt.Fprintf(w, row, "migrate-aad", "One-shot: bind each vault entry's name as AAD (offline; backs up first).")
 
-	fmt.Fprint(w, "\nCommon: --dir DIR        state dir (default ~/.anb/bob or $ANB_BOB_DIR)\n")
+	fmt.Fprint(w, "\nCommon: --dir DIR        state dir (default ~/.anb-v4/bob or $ANB_BOB_DIR)\n")
 	fmt.Fprint(w, "        $ANB_BOB_PASSWORD master password for init/serve (else prompted on a TTY)\n")
 	os.Exit(2)
 }
@@ -116,7 +112,7 @@ func bobDir(flagDir string) string {
 		return d
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".anb", "bob")
+	return filepath.Join(home, ".anb-v4", "bob")
 }
 
 // writeFile writes data to dir/name atomically: tmp file + rename. Prevents a
@@ -260,12 +256,7 @@ func cmdInit(args []string) error {
 	if err := writeServerPair(d, authority, hostList); err != nil {
 		return err
 	}
-	if err := writeFile(d, "authz.json.example", []byte(authzExampleJSON), 0o644); err != nil {
-		return err
-	}
-	fmt.Printf("✓ Master key wrapped (envelope.json) and server cert minted for %v\n", hostList)
-	fmt.Println("✓ Wrote authz.json.example — copy to authz.json and edit before serving")
-	fmt.Println("  (without authz.json, `bob serve` refuses to start; pass --insecure-allow-all for local/dev)")
+	fmt.Println("Install a v4 policy and migrate an authenticated vault before serving.")
 	return nil
 }
 
@@ -391,7 +382,6 @@ func cmdServe(args []string) error {
 	ttl := fs.Int("ttl", 0, "idle seconds before auto-relock (0 = hold until exit)")
 	daemon := fs.Bool("D", false, "daemonize: read the password on the TTY, then detach into the background")
 	logPath := fs.String("log", "", "log file in daemon mode (default <dir>/bob.log)")
-	allowAll := fs.Bool("insecure-allow-all", false, "serve ALLOW-ALL when no authz.json exists (dev/local only; otherwise serve refuses)")
 	parse(fs, args)
 
 	// _ANB_DAEMON_CHILD marks the detached child re-exec'd by -D; it reads the
@@ -486,22 +476,11 @@ func cmdServe(args []string) error {
 	// Create the emitter before authz/keystore so their warnings flow through it.
 	audit := newJSONEmitter(os.Stderr)
 
-	policy, err := authz.OpenOrDefault(filepath.Join(d, "authz.json"))
+	stateLock, err := lockState(d)
 	if err != nil {
-		return fmt.Errorf("authz.json: %w", err)
+		return err
 	}
-	if policy.DefaultAllow {
-		// No authz.json. Fail closed by default — an unconfigured prod box
-		// must not silently grant every trusted-cert client every key. Allow
-		// it only when the operator explicitly opts in (dev / single-user local).
-		if !*allowAll && os.Getenv("ANB_BOB_ALLOW_ALL") != "1" {
-			return fmt.Errorf("no authz.json in %s — refusing to serve ALLOW-ALL.\n"+
-				"  Configure authorization: copy authz.json.example to authz.json and edit it,\n"+
-				"  or pass --insecure-allow-all (or set ANB_BOB_ALLOW_ALL=1) to run allow-all for local/dev.", d)
-		}
-		audit("WARN_ALLOW_ALL", "msg", "no authz.json — running ALLOW-ALL by explicit opt-in (--insecure-allow-all); every authenticated client may access every key")
-	}
-
+	defer stateLock.Close()
 	store := keystore.New(func() { audit("AUTOLOCK", "msg", "master key auto-locked (idle TTL); restart serve to unlock") })
 	defer store.Zeroize()
 	if !store.HoldMulti(mks, envFile.Current, time.Duration(*ttl)*time.Second) {
@@ -516,13 +495,22 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return err
 	}
+	svc, err := access.New(d, store, audit)
+	if err != nil {
+		return err
+	}
+	tlsCfg.SessionTicketsDisabled = true
+	tlsCfg.VerifyConnection = svc.VerifyConnection
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go svc.Watch(ctx)
 	ln, err := tlsListen(*addr, tlsCfg)
 	if err != nil {
 		return err
 	}
 	defer ln.Close()
 
-	srv := server.New(store, policy, audit)
+	srv := server.Sessions(svc.Session, audit)
 
 	// Clean shutdown: zeroize the key on signal.
 	sigc := make(chan os.Signal, 1)
