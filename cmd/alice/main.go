@@ -26,7 +26,7 @@ import (
 
 var envKeyRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-func main() {
+func legacyMain() {
 	if len(os.Args) < 2 {
 		usage()
 	}

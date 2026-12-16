@@ -38,6 +38,7 @@ type Service struct {
 	limits   map[string]*quota
 	sessions map[*tls.Conn]context.CancelFunc
 	offline  bool
+	pending  map[string]string
 }
 
 func New(dir string, keys *keystore.Store, audit server.Emitter) (*Service, error) {
@@ -45,7 +46,7 @@ func New(dir string, keys *keystore.Store, audit server.Emitter) (*Service, erro
 	if e != nil {
 		return nil, e
 	}
-	s := &Service{keys: keys, vault: localvault.Open(dir), policy: p, instance: randomID(), audit: audit, limits: map[string]*quota{}, sessions: map[*tls.Conn]context.CancelFunc{}}
+	s := &Service{pending: map[string]string{}, keys: keys, vault: localvault.Open(dir), policy: p, instance: randomID(), audit: audit, limits: map[string]*quota{}, sessions: map[*tls.Conn]context.CancelFunc{}}
 	if e = CheckVault(s.vault, keys); e != nil {
 		return nil, e
 	}
@@ -97,6 +98,7 @@ func (s *Service) refresh() bool {
 		return true
 	}
 	if !s.offline || valid {
+		clear(s.pending)
 		for c, cancel := range s.sessions {
 			cancel()
 			c.NetConn().Close()
@@ -171,7 +173,7 @@ func (s *Service) Session(c *tls.Conn) {
 		send(c, Response{Error: "v4 required or invalid operation"})
 		return
 	}
-	t := &transaction{request: r, peer: peer, id: id, ctx: ctx}
+	t := &transaction{request: r, peer: peer, id: id, ctx: ctx, channel: channel(c)}
 	out := s.process(t, c, reader)
 	send(c, out)
 }
@@ -186,6 +188,7 @@ func send(c *tls.Conn, r Response) error {
 }
 
 type transaction struct {
+	channel   string
 	request   Request
 	peer      *x509.Certificate
 	id        string
@@ -224,6 +227,7 @@ func (s *Service) process(t *transaction, c *tls.Conn, reader *bufio.Reader) (ou
 		return out
 	}
 	if t.challenge != nil {
+		defer func() { s.mu.Lock(); delete(s.pending, t.id); s.mu.Unlock() }()
 		t.approval = "denied"
 		if !authorize(t, c, reader) {
 			return out
@@ -285,7 +289,9 @@ func (s *Service) commit(t *transaction) Response {
 			return no
 		}
 		if id.Role == "human" && t.request.sensitive() {
-			if !s.verify(t, now) {
+			nonce, registered := s.pending[t.id]
+			delete(s.pending, t.id)
+			if !registered || t.challenge == nil || nonce != t.challenge.Nonce || !s.verify(t, now) {
 				return no
 			}
 			t.approval = "approved"

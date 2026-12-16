@@ -1,9 +1,9 @@
 package access
 
 import (
-	"encoding/json/v2"
 	"github.com/kaka-milan-22/AnB/v3/internal/redact"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -38,6 +38,7 @@ type Response struct {
 	Challenge *Challenge `json:"challenge,omitempty"`
 }
 type Challenge struct {
+	Channel                                                                                        string
 	Version                                                                                        int
 	Instance, ID, Nonce, Requester, Approver, Fingerprint, Operation, Target, Parameters, Snapshot string
 	Keys, Namespaces                                                                               []string
@@ -97,7 +98,7 @@ func (r Request) valid() bool {
 		want.Target = r.Target
 		want.Value = r.Value
 	case "shell", "run":
-		if !validKey(r.Key) || len(r.Args) < 2 || !Name(r.Args[0]) || !filepath.IsAbs(r.Args[1]) || strings.Contains(strings.Join(r.Args, ""), "\x00") {
+		if !validKey(r.Key) || len(r.Args) < 2 || !envName.MatchString(r.Args[0]) || !filepath.IsAbs(r.Args[1]) || strings.Contains(strings.Join(r.Args, ""), "\x00") {
 			return false
 		}
 		want.Args = r.Args
@@ -112,10 +113,7 @@ func (r Request) valid() bool {
 	}
 	return hash(r) == hash(want)
 }
-func hash(v any) string {
-	b, e := json.Marshal(v, json.Deterministic(true))
-	if e != nil {
-		return ""
-	}
-	return Digest(b)
-}
+
+var envName = regexp.MustCompile("^[A-Z_][A-Z0-9_]{0,63}$")
+
+func hash(v any) string { return Digest(canonical(v)) }

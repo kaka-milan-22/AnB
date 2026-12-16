@@ -349,7 +349,7 @@ func buildAlice(t *testing.T, dstDir string) string {
 	repoRoot := filepath.Join(filepath.Dir(thisFile), "..")
 
 	alicePath := filepath.Join(dstDir, "alice")
-	cmd := exec.Command("go", "build", "-o", alicePath, "./cmd/alice")
+	cmd := exec.Command("go", "build", "-tags", "anb_v3_test", "-o", alicePath, "./cmd/alice")
 	cmd.Dir = repoRoot
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

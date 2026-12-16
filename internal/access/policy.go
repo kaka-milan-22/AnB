@@ -38,6 +38,7 @@ type Policy struct {
 	LogKeys    bool                `json:"log_keys,omitempty"`
 }
 type Identity struct {
+	Isolated    bool   `json:"isolated_console,omitempty"`
 	Role        string `json:"role"`
 	SPKI        string `json:"spki_sha256"`
 	Fingerprint string `json:"sha256"`
@@ -141,18 +142,25 @@ func Parse(data []byte) (*Policy, error) {
 		}
 	}
 	for name, id := range p.Identities {
-		if !Name(name) || !fpRE.MatchString(id.SPKI) || !fpRE.MatchString(id.Fingerprint) || used[id.Fingerprint] || id.Rate <= 0 || id.Rate > 10000 {
+		if !Name(name) || !fpRE.MatchString(id.SPKI) || used[id.SPKI] || !fpRE.MatchString(id.Fingerprint) || used[id.Fingerprint] || id.Rate <= 0 || id.Rate > 10000 {
 			return nil, invalid
 		}
 		used[id.Fingerprint] = true
+		used[id.SPKI] = true
 		switch id.Role {
 		case "human":
-			if _, e := Public(id.Approval); e != nil || id.Policy != "" || used[strings.ToLower(id.Approval)] {
+			ap, e := Public(id.Approval)
+			if e != nil || id.Policy != "" || used[strings.ToLower(id.Approval)] {
 				return nil, invalid
 			}
+			raw, e := x509.MarshalPKIXPublicKey(ap)
+			if e != nil || used[Digest(raw)] {
+				return nil, invalid
+			}
+			used[Digest(raw)] = true
 			used[strings.ToLower(id.Approval)] = true
 		case "agent":
-			if _, ok := p.Policies[id.Policy]; !ok || id.Approval != "" {
+			if _, ok := p.Policies[id.Policy]; !ok || id.Isolated || id.Approval != "" {
 				return nil, invalid
 			}
 		default:
@@ -193,6 +201,10 @@ func (p *Policy) allows(id Identity, r Request) bool {
 		}
 	}
 	if id.Role == "human" {
+		switch r.Op {
+		case "template", "write", "shell", "run", "read", "scan", "redact":
+			return id.Isolated
+		}
 		return true
 	}
 	s := p.Policies[id.Policy]
