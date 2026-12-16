@@ -25,3 +25,21 @@ jobs:
           CGO_ENABLED=0 GOARCH=amd64 go build -o "$RUNNER_TEMP/anb-image/bob" ./cmd/bob
           docker build -f deploy/Dockerfile -t anb-test "$RUNNER_TEMP/anb-image"
           docker run --rm --network none --read-only anb-test version
+          go install filippo.io/age/cmd/...@v1.4.0
+          scripts/check-image.sh anb-test
+          ANB_IMAGE=anb-test ANB_VOLUME=test docker compose -f deploy/compose.yaml config -q
+      - name: Check shell syntax
+        run: git ls-files -z '*.sh' | xargs -0 -n1 bash -n
+  apple:
+    runs-on: macos-15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version-file: go.mod
+      - run: scripts/cryptokit.sh build -trimpath -o "$RUNNER_TEMP/alice" ./cmd/alice
+      - run: scripts/cryptokit.sh test -race ./...
