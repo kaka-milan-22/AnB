@@ -16,14 +16,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v3/internal/ca"
-	"github.com/kaka-milan-22/AnB/v3/internal/crypto"
-	"github.com/kaka-milan-22/AnB/v3/internal/keyname"
-	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v3/internal/pwgen"
-	"github.com/kaka-milan-22/AnB/v3/internal/redact"
-	"github.com/kaka-milan-22/AnB/v3/internal/strength"
-	"github.com/kaka-milan-22/AnB/v3/internal/term"
+	"github.com/kaka-milan-22/AnB/v4/internal/ca"
+	"github.com/kaka-milan-22/AnB/v4/internal/crypto"
+	"github.com/kaka-milan-22/AnB/v4/internal/keyname"
+	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v4/internal/pwgen"
+	"github.com/kaka-milan-22/AnB/v4/internal/redact"
+	"github.com/kaka-milan-22/AnB/v4/internal/strength"
+	"github.com/kaka-milan-22/AnB/v4/internal/term"
 )
 
 func nowStamp() string { return time.Now().UTC().Format(time.RFC3339) }

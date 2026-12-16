@@ -13,9 +13,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v3/internal/keyname"
-	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v3/internal/redact"
+	"github.com/kaka-milan-22/AnB/v4/internal/keyname"
+	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v4/internal/redact"
 )
 
 type Proof struct {
@@ -32,6 +32,7 @@ func channel(c *tls.Conn) string {
 	}
 	return Digest(b)
 }
+
 func canonical(v any) []byte {
 	b, e := json.Marshal(v)
 	if e != nil {
@@ -43,9 +44,11 @@ func canonical(v any) []byte {
 	}
 	return j
 }
+
 func (c Challenge) signingDigest() [32]byte {
 	return sha256.Sum256(append([]byte("AnB/v4/operation-approval\x00"), canonical(c)...))
 }
+
 func (r Request) target() string {
 	switch r.Op {
 	case "template", "write":
@@ -62,6 +65,7 @@ func (r Request) target() string {
 		return "Bob vault"
 	}
 }
+
 func (r Request) keyList(x Executor, v *localvault.Vault) []string {
 	switch r.Op {
 	case "template", "write":
@@ -76,6 +80,7 @@ func (r Request) keyList(x Executor, v *localvault.Vault) []string {
 		return []string{r.Key}
 	}
 }
+
 func (s *Service) prepare(t *transaction, now time.Time) bool {
 	data, e := os.ReadFile(s.vault.VaultPath())
 	if e != nil {
@@ -107,6 +112,7 @@ func (s *Service) prepare(t *transaction, now time.Time) bool {
 	t.challenge = c
 	return true
 }
+
 func authorize(t *transaction, c *tls.Conn, reader *bufio.Reader) bool {
 	ch := t.challenge
 	if c.SetDeadline(time.UnixMilli(ch.Expires)) != nil || send(c, Response{Challenge: ch}) != nil {
@@ -120,6 +126,7 @@ func authorize(t *transaction, c *tls.Conn, reader *bufio.Reader) bool {
 	t.signature = proof.Signature
 	return c.SetDeadline(time.Now().Add(15*time.Second)) == nil
 }
+
 func (s *Service) verify(t *transaction, now time.Time) bool {
 	c := t.challenge
 	if c == nil || c.Version != Version || c.ID != t.id || c.Instance != s.instance || c.Channel != t.channel || c.Revision != s.policy.Revision || c.Approver != t.peer.Subject.CommonName || (c.Requester != c.Approver && t.request.Op != "approve") || c.Fingerprint != t.identity.Fingerprint || c.Operation != t.request.Op || c.Parameters != hash(t.request) || now.UnixMilli() < c.Issued || now.UnixMilli() >= c.Expires {
@@ -152,7 +159,7 @@ func (c Challenge) approve(conn *tls.Conn, profile *tls.Config, r Request, p Pro
 	if leaf == nil || c.Version != Version || c.Approver != leaf.Subject.CommonName || (c.Approver != c.Requester && r.Op != "approve") || c.Fingerprint != Digest(leaf.Raw) || !fpRE.MatchString(c.Nonce) || !fpRE.MatchString(c.Instance) || c.Channel == "" || c.Channel != channel(conn) || c.Operation != r.Op || c.Parameters != hash(r) || now >= c.Expires || c.Issued > now+2000 || c.Expires-c.Issued > 120000 || c.Expires <= c.Issued {
 		return Proof{}, denied
 	}
-	summary := fmt.Sprintf("Requester: %s\nOperation: %s\nKeys: %s\nDestination: %q\nPolicy: %d\nExpires: %s\nParameters SHA-256: %s\nRequest: %s\nThis may change secrets or expose plaintext. Deny unexpected requests.", c.Requester, c.Operation, canonical(c.Keys), c.Target, c.Revision, time.UnixMilli(c.Expires).UTC().Format(time.RFC3339), c.Parameters, c.ID)
+	summary := fmt.Sprintf("Requester: %s\nApprover: %s\nOperation: %s\nKeys: %s\nDestination: %q\nPolicy: %d\nExpires: %s\nParameters SHA-256: %s\nRequest: %s\nThis may change secrets or expose plaintext. Deny unexpected requests.", c.Requester, c.Approver, c.Operation, canonical(c.Keys), c.Target, c.Revision, time.UnixMilli(c.Expires).UTC().Format(time.RFC3339), c.Parameters, c.ID)
 	sig, e := p.Approve(summary, c.signingDigest())
 	if e != nil || time.Now().UnixMilli() >= c.Expires {
 		return Proof{}, denied

@@ -1,6 +1,6 @@
 package main
 
-import "github.com/kaka-milan-22/AnB/v3/internal/term"
+import "github.com/kaka-milan-22/AnB/v4/internal/term"
 
 // red wraps s in an ANSI red SGR sequence, but only when stdout is a real
 // terminal — so piped/redirected output stays clean for parsing.

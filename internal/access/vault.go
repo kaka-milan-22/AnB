@@ -1,12 +1,13 @@
 package access
 
 import (
-	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v3/internal/redact"
-	"github.com/kaka-milan-22/AnB/v3/internal/strength"
 	"maps"
 	"slices"
 	"time"
+
+	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v4/internal/redact"
+	"github.com/kaka-milan-22/AnB/v4/internal/strength"
 )
 
 func (s *Service) perform(t *transaction) Response {
@@ -14,6 +15,13 @@ func (s *Service) perform(t *transaction) Response {
 	out := Response{Identity: t.peer.Subject.CommonName, Role: t.identity.Role, Revision: t.revision, Status: "ok"}
 	r := t.request
 	if r.Op == "status" {
+		out.Fingerprint = t.identity.Fingerprint
+		out.Rate = t.identity.Rate
+		out.Policy = t.identity.Policy
+		if t.identity.Role == "agent" {
+			sc := s.policy.Policies[t.identity.Policy]
+			out.Scope = &sc
+		}
 		if !s.keys.Unlocked() {
 			out.Status = "locked"
 		}
@@ -43,6 +51,17 @@ func (s *Service) perform(t *transaction) Response {
 				m.Epoch = a.KeyEpoch
 				m.Length = a.LenBytes
 				m.Bits = a.EntropyBits
+			}
+			if r.Op == "audit" {
+				if m.Epoch == 0 || m.Length == 0 || m.Bits == 0 {
+					m.Findings = append(m.Findings, "missing-metadata")
+				}
+				if m.Bits > 0 && strength.Tier(m.Bits) == "weak" {
+					m.Findings = append(m.Findings, "weak")
+				}
+				if epoch, ok := s.keys.CurrentVersion(); ok && m.Epoch > 0 && m.Epoch < epoch {
+					m.Findings = append(m.Findings, "stale-key")
+				}
 			}
 			out.Entries = append(out.Entries, m)
 		}

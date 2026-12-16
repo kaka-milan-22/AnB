@@ -2,7 +2,7 @@ package server
 
 import (
 	"crypto/tls"
-	"github.com/kaka-milan-22/AnB/v3/internal/authz"
+	"github.com/kaka-milan-22/AnB/v4/internal/authz"
 	"net"
 	"testing"
 	"time"

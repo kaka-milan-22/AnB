@@ -1,11 +1,12 @@
 package access
 
 import (
-	"github.com/kaka-milan-22/AnB/v3/internal/redact"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/kaka-milan-22/AnB/v4/internal/redact"
 )
 
 type Request struct {
@@ -20,37 +21,44 @@ type Request struct {
 	Values   map[string]string `json:"values,omitempty"`
 }
 type Metadata struct {
-	Key     string
-	Created string
-	Updated string
-	Epoch   int
-	Length  int
-	Bits    int
+	Findings []string `json:"findings,omitempty"`
+	Key      string
+	Created  string
+	Updated  string
+	Epoch    int
+	Length   int
+	Bits     int
 }
 type Response struct {
-	Ticket    string     `json:"ticket,omitempty"`
-	Version   int        `json:"version"`
-	Error     string     `json:"error,omitempty"`
-	Identity  string     `json:"identity,omitempty"`
-	Role      string     `json:"role,omitempty"`
-	Revision  uint64     `json:"revision,omitempty"`
-	Status    string     `json:"status,omitempty"`
-	Entries   []Metadata `json:"entries,omitempty"`
-	Plaintext string     `json:"plaintext,omitempty"`
-	Challenge *Challenge `json:"challenge,omitempty"`
+	Policy      string     `json:"policy,omitempty"`
+	Scope       *Scope     `json:"scope,omitempty"`
+	Rate        int        `json:"rate_limit,omitzero"`
+	Fingerprint string     `json:"sha256,omitempty"`
+	Ticket      string     `json:"ticket,omitempty"`
+	Version     int        `json:"version"`
+	Error       string     `json:"error,omitempty"`
+	Identity    string     `json:"identity,omitempty"`
+	Role        string     `json:"role,omitempty"`
+	Revision    uint64     `json:"revision,omitempty"`
+	Status      string     `json:"status,omitempty"`
+	Entries     []Metadata `json:"entries,omitempty"`
+	Plaintext   string     `json:"plaintext,omitempty"`
+	Challenge   *Challenge `json:"challenge,omitempty"`
 }
 type Challenge struct {
-	Channel                                                                                        string
-	Version                                                                                        int
-	Instance, ID, Nonce, Requester, Approver, Fingerprint, Operation, Target, Parameters, Snapshot string
-	Keys, Namespaces                                                                               []string
-	Revision                                                                                       uint64
-	Issued, Expires                                                                                int64
+	Version                                 int
+	Instance, ID, Nonce, Channel            string
+	Requester, Approver, Fingerprint        string
+	Operation, Target, Parameters, Snapshot string
+	Keys, Namespaces                        []string
+	Revision                                uint64
+	Issued, Expires                         int64
 }
 
 func (r Request) sensitive() bool {
 	return !slices.Contains([]string{"status", "list", "has", "metadata", "audit"}, r.Op)
 }
+
 func (r Request) valid() bool {
 	if r.Version != Version {
 		return false

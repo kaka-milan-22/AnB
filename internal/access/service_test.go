@@ -19,11 +19,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v3/internal/ca"
-	"github.com/kaka-milan-22/AnB/v3/internal/keystore"
-	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v3/internal/mtls"
-	"github.com/kaka-milan-22/AnB/v3/internal/server"
+	"github.com/kaka-milan-22/AnB/v4/internal/ca"
+	"github.com/kaka-milan-22/AnB/v4/internal/keystore"
+	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v4/internal/mtls"
+	"github.com/kaka-milan-22/AnB/v4/internal/server"
 )
 
 func must(t *testing.T, e error) {
@@ -32,6 +32,7 @@ func must(t *testing.T, e error) {
 		t.Fatal(e)
 	}
 }
+
 func encode(t *testing.T, v any) []byte {
 	b, e := json.Marshal(v, json.Deterministic(true))
 	must(t, e)
@@ -39,6 +40,9 @@ func encode(t *testing.T, v any) []byte {
 }
 
 type rig struct {
+	server              *tls.Config
+	roots               []byte
+	ca                  *x509.Certificate
 	dir, addr           string
 	s                   *Service
 	p                   *Policy
@@ -49,9 +53,14 @@ type rig struct {
 func pins(c *x509.Certificate, role string) Identity {
 	return Identity{Role: role, SPKI: Digest(c.RawSubjectPublicKeyInfo), Fingerprint: Digest(c.Raw), Rate: 100}
 }
+
 func setup(t *testing.T) *rig {
 	h := &rig{dir: t.TempDir()}
 	ca1, e := ca.NewCA("test-ca", time.Hour)
+	if e == nil {
+		h.roots = ca1.CertPEM
+		h.ca = ca1.Cert
+	}
 	must(t, e)
 	sc, sk, e := ca1.IssueServer([]string{"localhost"}, time.Hour)
 	must(t, e)
@@ -106,6 +115,7 @@ func setup(t *testing.T) *rig {
 	must(t, e)
 	cfg.VerifyConnection = h.s.VerifyConnection
 	cfg.SessionTicketsDisabled = true
+	h.server = cfg.Clone()
 	l, e := tls.Listen("tcp", "127.0.0.1:0", cfg)
 	must(t, e)
 	h.addr = l.Addr().String()
@@ -114,6 +124,7 @@ func setup(t *testing.T) *rig {
 	t.Cleanup(func() { l.Close(); <-done })
 	return h
 }
+
 func dial(t *testing.T, h *rig, cfg *tls.Config) *tls.Conn {
 	c, e := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", h.addr, cfg)
 	must(t, e)
@@ -121,6 +132,7 @@ func dial(t *testing.T, h *rig, cfg *tls.Config) *tls.Conn {
 	c.SetDeadline(time.Now().Add(4 * time.Second))
 	return c
 }
+
 func round(c *tls.Conn, b []byte) (Response, error) {
 	if _, e := c.Write(append(b, '\n')); e != nil {
 		return Response{}, e
@@ -133,6 +145,7 @@ func round(c *tls.Conn, b []byte) (Response, error) {
 	e = Decode(line, &out)
 	return out, e
 }
+
 func TestMixedTLS(t *testing.T) {
 	h := setup(t)
 	for _, cfg := range []*tls.Config{h.agent, h.human} {
@@ -164,6 +177,7 @@ func TestMixedTLS(t *testing.T) {
 		t.Fatal("SPKI mismatch")
 	}
 }
+
 func TestAgentBoundary(t *testing.T) {
 	h := setup(t)
 	for _, line := range []string{`{"op":"decrypt","key":"dev.gh-token","packed":"x"}`, `{"version":4,"op":"decryptMany"}`, `{"version":4,"op":"status","role":"human"}`, `{"version":4,"op":"status","op":"list"}`, `{"version":4,"op":"metadata","key":"prod.gh-token"}`, `{"version":4,"op":"has","key":"dev.hidden"}`, `{"version":4,"op":"create","key":"dev.gh-token","value":"bad"}`, `{"version":4,"op":"create","key":"default.gh-token","value":"bad"}`, `{"version":4,"op":"exec","executor":"github-read","args":["sh"]}`, `{"version":4,"op":"delete","key":"dev.gh-token"}`, `{"version":4,"op":"reveal","key":"dev.gh-token"}`} {
@@ -184,6 +198,7 @@ func TestAgentBoundary(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
 func TestLiveRevocation(t *testing.T) {
 	h := setup(t)
 	ctx, cancel := context.WithCancel(t.Context())

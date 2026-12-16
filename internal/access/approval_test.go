@@ -29,6 +29,7 @@ func (m mockApproval) Approve(summary string, h [32]byte) ([]byte, error) {
 	}
 	return sig, e
 }
+
 func reveal() Request { return Request{Version: 4, Op: "reveal", Key: "dev.gh-token"} }
 func (h *rig) approved(t *testing.T) *transaction {
 	t.Helper()
@@ -42,6 +43,7 @@ func (h *rig) approved(t *testing.T) *transaction {
 	tx.signature = sig
 	return tx
 }
+
 func TestApprovalRoundTrip(t *testing.T) {
 	h := setup(t)
 	out, e := Call(h.addr, h.human, reveal(), mockApproval{key: h.approval})
@@ -55,6 +57,7 @@ func TestApprovalRoundTrip(t *testing.T) {
 		}
 	}
 }
+
 func TestApprovalInvalidatedAfterSigning(t *testing.T) {
 	for _, change := range []string{"policy", "approval-key", "revocation", "renewal"} {
 		t.Run(change, func(t *testing.T) {
@@ -90,6 +93,7 @@ func TestApprovalInvalidatedAfterSigning(t *testing.T) {
 		})
 	}
 }
+
 func TestSingleConsumption(t *testing.T) {
 	h := setup(t)
 	tx := h.approved(t)
@@ -115,6 +119,7 @@ func TestSingleConsumption(t *testing.T) {
 		t.Fatal("cross-request replay")
 	}
 }
+
 func TestTamperRestartExpiry(t *testing.T) {
 	h := setup(t)
 	for _, change := range []func(*transaction){

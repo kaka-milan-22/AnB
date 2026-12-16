@@ -19,9 +19,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v3/internal/ca"
-	"github.com/kaka-milan-22/AnB/v3/internal/keyname"
-	"github.com/kaka-milan-22/AnB/v3/internal/statefile"
+	"github.com/kaka-milan-22/AnB/v4/internal/ca"
+	"github.com/kaka-milan-22/AnB/v4/internal/keyname"
+	"github.com/kaka-milan-22/AnB/v4/internal/statefile"
 )
 
 const Version = 4
@@ -53,7 +53,7 @@ type Scope struct {
 	Executors  []string `json:"executors"`
 }
 type Executor struct {
-	Approval bool   `json:"require_approval,omitempty"`
+	Approval bool   `json:"require_approval"`
 	Kind     string `json:"kind"`
 	Key      string `json:"key"`
 	Repo     string `json:"repo"`
@@ -92,6 +92,7 @@ func Decode(data []byte, v any) error {
 	}
 	return json.Unmarshal(data, v, json.RejectUnknownMembers(true))
 }
+
 func Parse(data []byte) (*Policy, error) {
 	var p Policy
 	if Decode(data, &p) != nil || p.Version != Version || p.Default != "deny" || p.Revision == 0 || p.Revision > 1<<53-1 || p.Identities == nil || p.TTL < 0 || p.TTL > 120 {
@@ -107,7 +108,20 @@ func Parse(data []byte) (*Policy, error) {
 		}
 		used[f] = true
 	}
+	// Approval mode must be explicit. Dropping a boolean must never
+	// convert a brokered action into an unattended one.
+	var presence struct {
+		Executors map[string]struct {
+			Approval *bool `json:"require_approval"`
+		} `json:"executors"`
+	}
+	if json.Unmarshal(data, &presence) != nil {
+		return nil, invalid
+	}
 	for n, x := range p.Executors {
+		if presence.Executors[n].Approval == nil {
+			return nil, invalid
+		}
 		if !Name(n) || x.Kind != "github-read" || !validKey(x.Key) || !repoRE.MatchString(x.Repo) {
 			return nil, invalid
 		}
@@ -170,6 +184,7 @@ func Parse(data []byte) (*Policy, error) {
 	}
 	return &p, nil
 }
+
 func (s Scope) contains(k string) bool {
 	if !validKey(k) {
 		return false
@@ -177,6 +192,7 @@ func (s Scope) contains(k string) bool {
 	ns, short := keyname.Split(k)
 	return slices.Contains(s.Namespaces, ns) && slices.ContainsFunc(s.Prefixes, func(p string) bool { return strings.HasPrefix(short, p) })
 }
+
 func (p *Policy) peer(c *x509.Certificate, now time.Time) (Identity, bool) {
 	id, ok := p.Identities[c.Subject.CommonName]
 	if !ok || now.Before(c.NotBefore) || !now.Before(c.NotAfter) || c.IsCA || id.SPKI != Digest(c.RawSubjectPublicKeyInfo) || id.Fingerprint != Digest(c.Raw) || c.SignatureAlgorithm != x509.MLDSA65 {
@@ -189,6 +205,7 @@ func (p *Policy) peer(c *x509.Certificate, now time.Time) (Identity, bool) {
 	}
 	return id, id.Role == "agent" && ca.CheckCertificate(c) == nil
 }
+
 func (p *Policy) allows(id Identity, r Request) bool {
 	if !r.valid() {
 		return false
@@ -239,6 +256,7 @@ func Load(dir string) (*Policy, error) {
 	}
 	return Parse(b)
 }
+
 func Apply(dir string, data []byte) error {
 	p, e := Parse(data)
 	if e != nil {

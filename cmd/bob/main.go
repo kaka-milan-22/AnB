@@ -3,10 +3,10 @@
 //	bob ca init [--cn NAME] [--ttl-years N]      generate the private CA
 //	bob init [--host h1,h2,...]                  create+wrap master key, mint server cert
 //	bob sign-csr <csr.pem> [--out f] [--ttl-days N]   sign an Alice CSR → client cert
-//	bob serve [--addr :8443]                     unlock (operator password) + mTLS oracle
+//	bob serve [--addr :8443]                     unlock (operator password) + v4 capability service
 //
 // State lives in --dir (default ~/.anb-v4/bob or $ANB_BOB_DIR):
-// ca.crt/ca.key, server.crt/server.key, envelope.json, policy.json, vault.json.
+// ca.crt (ca.key stays offline), server.crt/server.key, envelope.json, policy.json, vault.json.
 package main
 
 import (
@@ -23,15 +23,15 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v3/internal/access"
-	"github.com/kaka-milan-22/AnB/v3/internal/ca"
-	"github.com/kaka-milan-22/AnB/v3/internal/crypto"
-	"github.com/kaka-milan-22/AnB/v3/internal/keystore"
-	"github.com/kaka-milan-22/AnB/v3/internal/mtls"
-	"github.com/kaka-milan-22/AnB/v3/internal/server"
-	"github.com/kaka-milan-22/AnB/v3/internal/statefile"
-	"github.com/kaka-milan-22/AnB/v3/internal/term"
-	"github.com/kaka-milan-22/AnB/v3/internal/version"
+	"github.com/kaka-milan-22/AnB/v4/internal/access"
+	"github.com/kaka-milan-22/AnB/v4/internal/ca"
+	"github.com/kaka-milan-22/AnB/v4/internal/crypto"
+	"github.com/kaka-milan-22/AnB/v4/internal/keystore"
+	"github.com/kaka-milan-22/AnB/v4/internal/mtls"
+	"github.com/kaka-milan-22/AnB/v4/internal/server"
+	"github.com/kaka-milan-22/AnB/v4/internal/statefile"
+	"github.com/kaka-milan-22/AnB/v4/internal/term"
+	"github.com/kaka-milan-22/AnB/v4/internal/version"
 )
 
 const pairCodeTTL = 10 * time.Minute
@@ -42,7 +42,7 @@ func main() {
 	}
 	var err error
 	switch os.Args[1] {
-	case "sign-human", "revoke", "policy-apply", "policy-check", "inspect", "migrate-v4":
+	case "review-rules", "sign-human", "revoke", "policy-apply", "policy-check", "inspect", "migrate-v4":
 		err = cmdAccess(os.Args[1], os.Args[2:])
 	case "ca":
 		err = cmdCA(os.Args[2:])
@@ -86,12 +86,12 @@ func usage() {
 	fmt.Fprintf(w, row, "-h, --help", "display help for command")
 	fmt.Fprintf(w, row, "-V, --version", "print version and exit")
 
-	fmt.Fprintln(w, "v4: policy-check FILE | policy-apply FILE | inspect CERT | revoke ID | sign-human CSR --spki HEX --out FILE | migrate-v4 SOURCE_DIR")
+	fmt.Fprintln(w, "v4: review-rules FILE | policy-check FILE | policy-apply FILE | inspect CERT | revoke ID | sign-human CSR --spki HEX --out FILE | migrate-v4 SOURCE_DIR")
 	fmt.Fprint(w, "\nCommands:\n")
 	fmt.Fprintf(w, row, "ca init [options]", "Create the private CA — the trust root for everyone")
 	fmt.Fprintf(w, row, "init [options]", "Generate + wrap the master key, mint the server cert")
 	fmt.Fprintf(w, row, "sign-csr [options] <csr.pem>", "Sign an Alice CSR → client certificate")
-	fmt.Fprintf(w, row, "serve [options]", "Unlock the master key and run the mTLS oracle (-D to daemonize)")
+	fmt.Fprintf(w, row, "serve [--agent-uid UID] [options]", "Unlock the master key and run the v4 capability service (-D to daemonize)")
 	fmt.Fprintf(w, row, "rotate-master-password", "New password + new K (lazy rewrap). --keep-key keeps the old behavior (password only).")
 	fmt.Fprintf(w, row, "rotate-master-key", "Add a fresh K under the same password; --finalize <id> retires an old K.")
 	fmt.Fprintf(w, row, "list-keys", "Show K versions in envelope.json (no password needed).")
@@ -143,7 +143,12 @@ func cmdCA(args []string) error {
 	parse(fs, args[1:])
 
 	d := bobDir(*dir)
-	if exists(d, "ca.key") && !*force {
+	if (exists(d, "ca.key") || exists(d, "ca.crt")) && *force {
+		if e := operator(d, "Replace the trust root?"); e != nil {
+			return e
+		}
+	}
+	if (exists(d, "ca.key") || exists(d, "ca.crt")) && !*force {
 		return fmt.Errorf("CA already exists in %s (use --force to overwrite)", d)
 	}
 	authority, err := ca.NewCA(*cn, time.Duration(*years)*365*24*time.Hour)
@@ -184,6 +189,11 @@ func cmdInit(args []string) error {
 
 	if !exists(d, "ca.key") {
 		return fmt.Errorf("no CA in %s — run `bob ca init` first", d)
+	}
+	if !*certOnly && *force && exists(d, "envelope.json") {
+		if e := operator(d, "Replace the master key and invalidate existing ciphertext?"); e != nil {
+			return e
+		}
 	}
 	if !*certOnly && !*force && exists(d, "envelope.json") {
 		return fmt.Errorf("master key already initialized in %s (use --server-cert-only to renew the server certificate, or --force to replace the master key)", d)
@@ -309,6 +319,9 @@ func cmdSignCSR(args []string) error {
 	fp := sha256.Sum256(csr.RawSubjectPublicKeyInfo)
 	fpHex := hex.EncodeToString(fp[:])
 
+	if e := operator(d, fmt.Sprintf("Issue agent certificate for %q, SPKI %s?", csr.Subject.CommonName, fpHex)); e != nil {
+		return e
+	}
 	if *noPair {
 		fmt.Fprintf(os.Stderr, "⚠ --no-pair: signing without an OOB pairing code (any holder of this cert can install it)\n")
 		fmt.Fprintf(os.Stderr, "→ CSR identity:  %q\n", csr.Subject.CommonName)
@@ -378,7 +391,8 @@ func writeOrStdout(out *string, certPEM []byte) error {
 func cmdServe(args []string) error {
 	fs := newFlags("serve")
 	dir := fs.String("dir", "", "state dir")
-	addr := fs.String("addr", ":8443", "listen address")
+	agentUID := fs.Int("agent-uid", -1, "workstation agent UID (mandatory on macOS)")
+	addr := fs.String("addr", "127.0.0.1:8443", "listen address")
 	ttl := fs.Int("ttl", 0, "idle seconds before auto-relock (0 = hold until exit)")
 	daemon := fs.Bool("D", false, "daemonize: read the password on the TTY, then detach into the background")
 	logPath := fs.String("log", "", "log file in daemon mode (default <dir>/bob.log)")
@@ -393,6 +407,9 @@ func cmdServe(args []string) error {
 	isChild := os.Getenv("_ANB_DAEMON_CHILD") == "1"
 
 	d := bobDir(*dir)
+	if e := checkServiceDir(d, *agentUID); e != nil {
+		return e
+	}
 	for _, f := range []string{"ca.crt", "server.crt", "server.key", "envelope.json"} {
 		if !exists(d, f) {
 			return fmt.Errorf("missing %s in %s — run `bob ca init` and `bob init` first", f, d)

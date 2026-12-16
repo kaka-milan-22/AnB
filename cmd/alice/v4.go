@@ -20,15 +20,15 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/kaka-milan-22/AnB/v3/internal/access"
-	"github.com/kaka-milan-22/AnB/v3/internal/ca"
-	"github.com/kaka-milan-22/AnB/v3/internal/hardware"
-	"github.com/kaka-milan-22/AnB/v3/internal/keyname"
-	"github.com/kaka-milan-22/AnB/v3/internal/mtls"
-	"github.com/kaka-milan-22/AnB/v3/internal/pwgen"
-	"github.com/kaka-milan-22/AnB/v3/internal/statefile"
-	"github.com/kaka-milan-22/AnB/v3/internal/term"
-	"github.com/kaka-milan-22/AnB/v3/internal/version"
+	"github.com/kaka-milan-22/AnB/v4/internal/access"
+	"github.com/kaka-milan-22/AnB/v4/internal/ca"
+	"github.com/kaka-milan-22/AnB/v4/internal/hardware"
+	"github.com/kaka-milan-22/AnB/v4/internal/keyname"
+	"github.com/kaka-milan-22/AnB/v4/internal/mtls"
+	"github.com/kaka-milan-22/AnB/v4/internal/pwgen"
+	"github.com/kaka-milan-22/AnB/v4/internal/statefile"
+	"github.com/kaka-milan-22/AnB/v4/internal/term"
+	"github.com/kaka-milan-22/AnB/v4/internal/version"
 )
 
 const help4 = `alice [--profile agent|human|NAME] COMMAND       AnB protocol v4
@@ -73,7 +73,7 @@ func config(name string) (profile, *tls.Config, access.Provider, error) {
 	bad := errors.New("invalid or unenrolled v4 profile")
 	dir := filepath.Join(profiles(), name)
 	if isHuman(name) {
-		dir = filepath.Join("/Library/Application Support/AnB/profiles", name)
+		dir = filepath.Join("/Library/AnB/profiles", name)
 	}
 	read := func(n string) ([]byte, error) {
 		path := filepath.Join(dir, n)
@@ -217,6 +217,7 @@ func enroll(profileName string, args []string) error {
 	fmt.Println("Staged CSR only. Administrator registration required:", dir)
 	return nil
 }
+
 func v4(args []string) error {
 	name := os.Getenv("ANB_PROFILE")
 	if len(args) >= 2 && args[0] == "--profile" {
@@ -251,7 +252,7 @@ func v4(args []string) error {
 		case "enroll":
 			return enroll(name, a[1:])
 		case "list":
-			for _, d := range []string{profiles(), "/Library/Application Support/AnB/profiles"} {
+			for _, d := range []string{profiles(), "/Library/AnB/profiles"} {
 				dirs, _ := os.ReadDir(d)
 				for _, x := range dirs {
 					if x.IsDir() && access.Name(x.Name()) {
@@ -269,6 +270,9 @@ func v4(args []string) error {
 			return errors.New(help4)
 		}
 	case "doctor", "approval":
+		if cmd == "approval" && (len(a) != 1 || a[0] != "status") {
+			return errors.New(help4)
+		}
 		fmt.Printf("Touch ID hardware capability: %t (requires a signed, entitled client)\n", hardware.Available())
 		cmd = "status"
 		a = nil
@@ -314,6 +318,7 @@ func v4(args []string) error {
 		return nil
 	}
 }
+
 func operation(cmd string, a []string) (access.Request, error) {
 	r := access.Request{Version: access.Version, Op: cmd}
 	bad := errors.New(help4)

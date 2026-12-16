@@ -9,16 +9,17 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
-	"github.com/kaka-milan-22/AnB/v3/internal/ca"
-	"github.com/kaka-milan-22/AnB/v3/internal/keystore"
-	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v3/internal/server"
-	"golang.org/x/sys/unix"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/kaka-milan-22/AnB/v4/internal/ca"
+	"github.com/kaka-milan-22/AnB/v4/internal/keystore"
+	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v4/internal/server"
+	"golang.org/x/sys/unix"
 )
 
 const maxFrame = 1 << 20
@@ -55,6 +56,7 @@ func New(dir string, keys *keystore.Store, audit server.Emitter) (*Service, erro
 	}
 	return s, nil
 }
+
 func CheckVault(v *localvault.Store, keys *keystore.Store) error {
 	b, e := os.ReadFile(v.VaultPath())
 	if e != nil {
@@ -94,6 +96,7 @@ func Lock(dir string, exclusive bool) (*os.File, error) {
 	}
 	return f, nil
 }
+
 func (s *Service) refresh() bool {
 	p, e := Load(s.vault.Dir)
 	valid := e == nil && p.Revision >= s.policy.Revision && (p.Revision != s.policy.Revision || hash(p) == hash(s.policy))
@@ -115,6 +118,7 @@ func (s *Service) refresh() bool {
 	}
 	return valid
 }
+
 func (s *Service) Watch(ctx context.Context) {
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
@@ -151,7 +155,7 @@ func (s *Service) VerifyConnection(st tls.ConnectionState) error {
 		return denied
 	}
 	for _, chain := range st.VerifiedChains {
-		if len(chain) != 2 || ca.CheckCertificate(chain[1]) != nil {
+		if len(chain) != 2 || ca.CheckCertificate(chain[1]) != nil || time.Now().Before(chain[1].NotBefore) || !time.Now().Before(chain[1].NotAfter) {
 			return denied
 		}
 		if _, ok := s.policy.peer(chain[0], time.Now()); !ok {
@@ -160,6 +164,7 @@ func (s *Service) VerifyConnection(st tls.ConnectionState) error {
 	}
 	return nil
 }
+
 func (s *Service) Session(c *tls.Conn) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
@@ -181,6 +186,7 @@ func (s *Service) Session(c *tls.Conn) {
 	out := s.process(t, c, reader)
 	send(c, out)
 }
+
 func send(c *tls.Conn, r Response) error {
 	r.Version = Version
 	b, e := json.Marshal(r)
@@ -192,6 +198,7 @@ func send(c *tls.Conn, r Response) error {
 }
 
 type transaction struct {
+	rateLimited        bool
 	origin, executorID string
 	logKeys            bool
 	channel            string
@@ -242,6 +249,9 @@ func (s *Service) process(t *transaction, c *tls.Conn, reader *bufio.Reader) (ou
 		s.audit(kind, kv...)
 	}()
 	if !s.begin(t) {
+		if t.rateLimited {
+			out.Error = "rate limited"
+		}
 		return out
 	}
 	if t.challenge != nil {
@@ -253,6 +263,7 @@ func (s *Service) process(t *transaction, c *tls.Conn, reader *bufio.Reader) (ou
 	}
 	return s.commit(t)
 }
+
 func (s *Service) begin(t *transaction) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -278,7 +289,8 @@ func (s *Service) begin(t *transaction) bool {
 		s.limits[name] = q
 	}
 	q.used++
-	if q.used > id.Rate || !s.policy.allows(id, t.request) {
+	t.rateLimited = q.used > id.Rate
+	if t.rateLimited || !s.policy.allows(id, t.request) {
 		return false
 	}
 	t.logKeys = s.policy.LogKeys
@@ -292,6 +304,7 @@ func (s *Service) begin(t *transaction) bool {
 	}
 	return true
 }
+
 func (s *Service) commit(t *transaction) Response {
 	var job func() Response
 	out := func() Response {

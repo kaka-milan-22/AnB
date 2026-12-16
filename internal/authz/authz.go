@@ -27,7 +27,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/kaka-milan-22/AnB/v3/internal/keyname"
+	"github.com/kaka-milan-22/AnB/v4/internal/keyname"
 )
 
 // DefaultRateLimit is the built-in per-minute decrypt cap used when the

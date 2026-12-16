@@ -25,6 +25,7 @@ func (p brokerApproval) Approve(summary string, digest [32]byte) ([]byte, error)
 	}
 	return ecdsa.SignASN1(rand.Reader, p.PrivateKey, digest[:])
 }
+
 func TestBrokeredExecutor(t *testing.T) {
 	h := setup(t)
 	x := h.p.Executors["github-read"]
@@ -62,6 +63,7 @@ func TestBrokeredExecutor(t *testing.T) {
 		t.Fatal("ticket replay")
 	}
 }
+
 func TestCancelInFlight(t *testing.T) {
 	h := setup(t)
 	started := make(chan struct{})
@@ -106,6 +108,7 @@ func TestCancelInFlight(t *testing.T) {
 		t.Fatal("retried")
 	}
 }
+
 func TestExecutorRestrictions(t *testing.T) {
 	h := setup(t)
 	for _, repo := range []string{"../other", "example.com/path", "a/b?x", "x/y#fragment", "x/%2e", "x/y/z", "user@server/x"} {

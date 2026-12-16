@@ -7,15 +7,19 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"github.com/kaka-milan-22/AnB/v3/internal/access"
-	"github.com/kaka-milan-22/AnB/v3/internal/ca"
-	"github.com/kaka-milan-22/AnB/v3/internal/crypto"
-	"github.com/kaka-milan-22/AnB/v3/internal/keystore"
-	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v3/internal/term"
 	"os"
 	"path/filepath"
+	"runtime"
+	"syscall"
 	"time"
+
+	"github.com/kaka-milan-22/AnB/v4/internal/access"
+	"github.com/kaka-milan-22/AnB/v4/internal/aclrules"
+	"github.com/kaka-milan-22/AnB/v4/internal/ca"
+	"github.com/kaka-milan-22/AnB/v4/internal/crypto"
+	"github.com/kaka-milan-22/AnB/v4/internal/keystore"
+	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v4/internal/term"
 )
 
 // Administrative operations are deliberately absent from the network protocol.
@@ -36,7 +40,11 @@ func operator(dir, action string) error {
 	if e != nil {
 		return e
 	}
-	key, e := crypto.Unwrap(env.FindKey(env.Current), pw)
+	cur := env.FindKey(env.Current)
+	if cur == nil {
+		return errors.New("missing current key")
+	}
+	key, e := crypto.Unwrap(cur, pw)
 	if e != nil {
 		return e
 	}
@@ -47,6 +55,7 @@ func operator(dir, action string) error {
 	}
 	return nil
 }
+
 func cmdAccess(kind string, args []string) error {
 	fs := newFlags(kind)
 	dir := fs.String("dir", "", "protected Bob directory")
@@ -56,6 +65,16 @@ func cmdAccess(kind string, args []string) error {
 	d := bobDir(*dir)
 	if len(pos) != 1 {
 		return fmt.Errorf("bob %s requires one input", kind)
+	}
+	if kind == "review-rules" {
+		rules, e := aclrules.LoadFile(pos[0])
+		if e != nil {
+			return errors.New("invalid v3 rules file")
+		}
+		for _, rule := range rules {
+			fmt.Printf("line=%d env_count=%d any_env=%t decision=DENY requires_manual_mapping=true\n", rule.LineNo, len(rule.EnvAllow), rule.EnvAny)
+		}
+		return nil
 	}
 	if kind == "revoke" || kind == "policy-apply" {
 		var e error
@@ -186,4 +205,25 @@ func cmdAccess(kind string, args []string) error {
 		return writeOrStdout(out, cert)
 	}
 	return errors.New("unknown administration command")
+}
+
+// These checks catch common deployment mistakes. OS isolation (including
+// parent directories, ACLs and the service manager) is still a prerequisite.
+func checkServiceDir(dir string, agentUID int) error {
+	if (runtime.GOOS == "darwin" && agentUID < 0) || agentUID == os.Geteuid() {
+		return errors.New("use a separate service account and specify the workstation --agent-uid")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "ca.key")); !os.IsNotExist(err) {
+		return errors.New("keep the CA signing key offline, outside the service directory")
+	}
+	for _, n := range []string{"", "vault.json", "envelope.json", "server.key", "ca.crt", "server.crt", "policy.json", "policy.sha256"} {
+		info, e := os.Lstat(filepath.Join(dir, n))
+		if e != nil {
+			return e
+		}
+		if n == "" && !info.IsDir() || n != "" && !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0022 != 0 || n == "" && info.Mode().Perm()&0077 != 0 {
+			return fmt.Errorf("unsafe ownership, permissions or type: %s", filepath.Join(dir, n))
+		}
+	}
+	return nil
 }

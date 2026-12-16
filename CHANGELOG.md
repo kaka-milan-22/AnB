@@ -1,5 +1,24 @@
 # Changelog
 
+## v4.0.0-rc.1 — capability isolation
+
+**Breaking.** Go module `/v4`, protocol version 4 and service-owned vault.
+No v3 listener, plaintext decrypt RPC, client ciphertext submission, local
+rule authorization or automatic legacy migration. A separate administrator
+registers the exact client leaf and SPKI. Human P-256 TLS and approval keys
+are independent. CA, Bob and Agent remain ML-DSA-65.
+
+Replace arbitrary `exec --env ... -- cmd` with `exec --operation github-read`
+for reviewed repository access only. Other external consumers require separate
+implementation. Agent writes are insert-only. Human overwrite uses `set --force`
+with fresh approval. Import accepts a JSON key/value map and refuses collisions.
+File output uses atomic replacement at 0600. Named scopes replace list globs.
+The v3 ETH wallet, descriptions, completions, local rekey and backfill commands
+are absent from the v4 CLI. Old script workflows require manual review.
+
+See [migration and rollback](docs/v4/operations.md) and
+[hardware acceptance](docs/v4/acceptance.md). No production cutover is automatic.
+
 ## v3.7.0 — Human-only plaintext exports
 
 **Breaking change for CLI callers.** Alice now requires interactive terminals

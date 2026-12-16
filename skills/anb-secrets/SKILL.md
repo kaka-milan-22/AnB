@@ -1,9 +1,38 @@
 ---
 name: anb-secrets
-description: Use when an AI agent needs to work with secrets kept in AnB / alice (the agent-vault successor) — running a command that needs an API token / DB password / kubeconfig, writing or rendering a config file that embeds secrets, auditing a file for leaked secrets, storing or rotating a secret, checking what exists, or auditing secret hygiene (weak / stale-master-key / missing-metadata entries). Keywords: alice, AnB, agent-vault, secret, vault, <agent-vault:key> placeholder, exec allowlist, mTLS KMS, ANB_BOB, alice audit, list -l, backfill-meta, secret strength, weak secret, master-key version.
+description: Use for AnB Alice v4 server-authorized Agent capabilities, v3.7 compatibility, scoped metadata, secret creation and credential use. Always check the installed CLI version.
 ---
 
-# AnB secrets (alice) for agents
+# AnB secrets for agents
+
+Run `alice version` first. Match instructions to the installed major version.
+Never change profiles to obtain additional rights. Never access the Bob state,
+operator credentials or a Human profile. Never create a PTY to bypass controls.
+
+## v4 — capability requests
+
+Use the shared `agent` profile (maps to `agent-default`) unless the operator
+provisioned a dedicated profile. This works with any shell tool.
+
+```sh
+alice --profile agent identity current
+alice --profile agent policy check
+alice --profile agent list
+alice --profile agent get dev.github-token
+alice --profile agent exec --operation github-read
+```
+
+The service enforces namespace, prefix, operation, executor and request budget.
+Metadata and audit are scoped. Create with `alice set dev.scratch-test --generate`
+only if authorized. Never supply secret values in arguments. A ticket needs
+independent operator review. Stop on denial or OUTCOME_UNKNOWN. Never attempt
+decryption, rendering, plaintext access, policy changes, automatic approvals,
+credential enrollment or v3 fallback. A PTY is no proof of human presence.
+
+## v3.7 only — legacy CLI
+
+The following commands apply exclusively to v3.7 deployments. Never use this
+section as a fallback for a rejected v4 operation.
 
 ## Agent-safe use
 

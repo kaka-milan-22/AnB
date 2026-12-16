@@ -29,6 +29,7 @@ func (s *Service) requestApproval(t *transaction, now time.Time) Response {
 	s.tickets[t.id] = ticket{t.peer, t.request.Executor, t.revision, now.Add(2 * time.Minute)}
 	return Response{Identity: t.peer.Subject.CommonName, Role: t.identity.Role, Revision: t.revision, Status: "pending", Ticket: t.id}
 }
+
 func (s *Service) lookup(t *transaction, now time.Time) bool {
 	a, ok := s.tickets[t.request.Ticket]
 	if !ok || a.revision != s.policy.Revision || !now.Before(a.expires) {
@@ -76,6 +77,7 @@ func (s *Service) submit(t *transaction) func() Response {
 		return githubRead(ctx, t, x, token, s.transport)
 	}
 }
+
 func githubRead(ctx context.Context, t *transaction, x Executor, token []byte, transport http.RoundTripper) Response {
 	fail := Response{Error: "executor refused"}
 	if x.Kind != "github-read" || !repoRE.MatchString(x.Repo) || len(token) == 0 || len(token) > 4096 {
