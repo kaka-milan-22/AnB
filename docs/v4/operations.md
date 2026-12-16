@@ -21,6 +21,10 @@ to loopback. The client needs an explicit address and CA at enrollment.
    using an independent record. A valid old ciphertext can still be stale.
    Rehearse on synthetic state before handling production data.
 
+### Preserve v3 recovery
+
+On the isolated v3 administrator host retain the exact v3 binaries and scripts. Use the [v3.7 backup instructions](https://github.com/kaka-milan-22/AnB/blob/v3.7.0/README.md) for both sides. Verify the encrypted archives against independent hashes and restore into disposable paths. Confirm every epoch unwraps and the source vault authenticates. Keep a protected copy of the old CA and recovery material separate. Freeze writes and repeat the verified snapshot before cutover. Never run the v4 codec on v3 archives.
+
 ## 2. Prepare service state
 
 Use a **fresh** ML-DSA-65 CA. On the offline host, run
@@ -38,6 +42,7 @@ On the service console run the following with the service stopped.
 
 ```sh
 bob migrate-v4 --dir "$SERVICE" "$SNAPSHOT"
+# Only for a migration with a legacy rules file
 bob review-rules "$SNAPSHOT/exec-allowlist.rules"
 ```
 
@@ -60,7 +65,7 @@ alice --profile agent identity enroll --role agent --name agent-default \
 
 This creates a new ML-DSA-65 key and CSR under
 `~/.anb-v4/profiles/agent-default/`. Enrollment only stages files.
-Send the CSR, never the Agent private key, to the administrator. Verify the
+Send client.csr (called agent.csr on the administrator host), never the Agent private key, to the administrator. Verify the
 fingerprint with the enrolling operator. At the offline console run
 
 ```sh
@@ -76,8 +81,7 @@ until registered. For a dedicated identity repeat in a new profile, for example
 
 ## 4. Witness Human hardware registration
 
-The following instructions use the default Keychain provider. For isolated
-Apple Silicon tests, see the [CryptoKit variant](cryptokit.md) before enrollment.
+The following instructions use the default Keychain provider. For Apple Silicon with device-bound representations, see the [CryptoKit variant](cryptokit.md) before enrollment.
 
 Use a trusted Mac, independently signed Alice and a dedicated Keychain access
 group restricted to that build. Verify the application identity, hardened runtime,
@@ -86,15 +90,15 @@ The administrator must see the authentic UI directly. Never rely on text
 forwarded by an agent. A compromised enrollment host defeats this procedure.
 
 ```sh
-alice --profile human identity enroll --role human --name kaka \
-  --provider secure-enclave --label kaka-device-1 \
+alice --profile human identity enroll --role human --name operator \
+  --provider secure-enclave --label operator-device-1 \
   --bob 127.0.0.1:8443 --server-name localhost --ca ./ca.crt
 ```
 
 The native UI asks before generating independent TLS and approval keys.
 Compare the CA digest, the TLS SPKI SHA-256 and the entire approval point on
 the trusted display. Record the independent values on the administrator console.
-Transfer the public CSR from `~/.anb-v4/profiles/human/`. Reject unexpected
+Transfer the public client.csr as human.csr from `~/.anb-v4/profiles/human/`. Reject unexpected
 prompts, a changed CA, a substituted CSR or a request without witnessed creation.
 
 ```sh
@@ -135,23 +139,7 @@ effective there. Never silently downgrade.
 
 ## Linux Docker
 
-Build a static binary on a trusted builder. The image context contains only
-the executable. Use `GOARCH=arm64` for an arm64 host. Build on a matching
-platform or select the corresponding target platform in Docker.
-
-```sh
-mkdir -p ./bin/image
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o ./bin/image/bob ./cmd/bob
-docker build -f deploy/Dockerfile -t anb-bob:rc ./bin/image
-docker run --rm -it --read-only --cap-drop=ALL --security-opt=no-new-privileges \
-  --pids-limit=128 --memory=512m --cpus=2 -p 127.0.0.1:8443:8443 \
-  --mount "type=bind,src=$SERVICE,dst=/state" anb-bob:rc
-```
-
-The image runs as UID 65532. Prepare private state readable and writable by
-that numeric UID. Supply the password on the protected console. Keep the
-container host outside agent control. Restrict ingress and egress externally.
-No LaunchDaemon, systemd unit or production container is installed by this RC.
+Use the [Docker CLI or Compose guide](docker.md) with a verified, populated volume. Never expose the Docker socket to agents.
 
 ## Revocation, backup and recovery
 
@@ -166,10 +154,12 @@ name temporarily when continuity matters. Verify access before retiring the old
 identity. Keep all previous revoked leaf digests. For a lost device or changed
 fingerprints, revoke first if compromise is suspected. Recover on a clean signed
 client with new labels and a new CSR. Hardware private keys are never restored.
-Without Touch ID the current RC denies Human operations. Neither provider offers an
+Without Touch ID v4 denies Human operations. Neither provider offers an
 emergency TTY fallback or automatic provider switching.
 
-Stop writes for a consistent backup. Encrypt and store service state, policy,
+For a running v4 Bob on a supported local Docker volume, use the
+[live backup procedure](backup.md) with `backup bob --container NAME`.
+Stop writes for directory and offline volume backups. Encrypt and store service state, policy,
 checkpoint, revocations, vault, envelope and all required key epochs under
 independent custody. Keep the CA signing backup separate. Preserve independent
 current digests and test recovery into a new directory. Never use the v3 backup

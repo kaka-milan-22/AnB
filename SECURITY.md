@@ -37,7 +37,7 @@ exchange nor the CA signature changes this property.
 Secure Enclave registration is a witnessed ceremony. Check the signed client and
 independently compare the key identifiers on a trusted display. P-256, a CSR and
 proof of possession cannot establish hardware provenance remotely. There is no
-hardware attestation verifier in this RC. A dishonest registrar can enroll software
+hardware attestation verifier in v4. A dishonest registrar can enroll software
 keys. The two public keys must differ. Never authorize enrollment from agent logs.
 A dedicated file certificate supports policy separation and revocation. Other
 processes with the same UID may copy it, so logs cannot prove which application acted.
@@ -88,3 +88,9 @@ Treat redaction as best effort. Secret metadata and audit timing reveal informat
 Use encrypted storage and backups. Retire old credentials, local copies and
 historical decryptors independently. An attacker holding an old envelope, matching
 password and ciphertext can continue to decrypt that historical state.
+
+## Release and recovery
+
+The distributed macOS binaries have ad-hoc signatures. They have no Apple Developer ID signature, notarization or provisioned private Keychain access group. Validate your own hardened build and entitlements before deployment. macOS alone cannot identify the intent of a process running under the operator UID. Authenticate release checksums independently.
+
+Protect the offline CA signing key and administrative envelope, master password and age recovery identity separately. A lost device requires new enrollment and revocation. A backup cannot restore Secure Enclave keys on a replacement device. Keep revision, checkpoint, revoked fingerprints, epoch inventory and vault digest in an independent record. Encrypted archives alone cannot detect rollback. See [disaster recovery](docs/v4/backup.md).

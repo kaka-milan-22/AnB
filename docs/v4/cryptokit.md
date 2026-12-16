@@ -29,13 +29,13 @@ end the run without committing. No installed profile or service is needed.
 ## Witnessed registration for a separate test service
 
 The operator must verify the executable, CA and destination independently.
-Use a new staging name and label. Here the example port is 18443. Run as the
+Use a new staging name and label. Here the example port is 9443. Run as the
 logged-in operator, without sudo.
 
 ```sh
 bin/alice-cryptokit --profile human-ck-test identity enroll \
   --role human --provider cryptokit --name operator-ck-test --label mac-ck-test \
-  --bob 127.0.0.1:18443 --server-name localhost --ca /path/to/test-ca.crt
+  --bob 127.0.0.1:9443 --server-name localhost --ca /path/to/test-ca.crt
 ```
 
 Follow the [registration procedure](operations.md#4-witness-human-hardware-registration)
@@ -72,7 +72,7 @@ If the Mac, biometric set or sealed state changes, revoke the old identity
 and repeat witnessed enrollment with new keys. A backup of the sealed file
 does not support migration to a different device.
 
-## Approval UX rc2
+## Approval UI
 
 The macOS arm64 CryptoKit build embeds the SwiftUI review window. See
 [ADR 002](ADR-002-approval-ux.md) and the [operator checklist](approval-acceptance.md).

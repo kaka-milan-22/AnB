@@ -1,4 +1,4 @@
-# RC acceptance checklist
+# Release acceptance checklist
 
 Run only with test identities, an isolated Bob and synthetic values. Record
 platform, binary hash, signing identity, UTC timestamp and result. Avoid
@@ -19,7 +19,7 @@ rejects a swapped key. Linux builds exercise the unavailable-provider stub.
    with its own Data Protection Keychain access group. Verify the designated
    requirement, provisioning, code signature and entitlements. Do not grant
    other programs group membership. Test an unsigned build and an unavailable
-   device for fail-closed behavior. The RC binaries are development builds.
+   device for fail-closed behavior. Distributed Mac binaries are ad-hoc signed.
 2. Follow [witnessed registration](operations.md). Verify the TLS and approval
    public points differ. Alter a staged CSR or a recorded SPKI in a disposable
    copy and verify refusal. Never export private keys to test non-exportability.

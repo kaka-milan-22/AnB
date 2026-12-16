@@ -10,7 +10,7 @@ independently verified public values. The placeholder policy intentionally fails
   "version": 4, "revision": 1, "default": "deny",
   "ttl_seconds": 30, "log_keys": false, "revoked": [],
   "identities": {
-    "kaka": {
+    "operator": {
       "role": "human", "sha256": "HUMAN_CERT_HASH",
       "spki_sha256": "HUMAN_TLS_SPKI_HASH",
       "approval_key": "HUMAN_APPROVAL_POINT", "rate_limit": 60
