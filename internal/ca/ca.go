@@ -4,12 +4,15 @@
 // Alice's client cert (`bob sign-csr`). Both ends trust only this CA, and a
 // client cert's CommonName is the identity Bob authorizes against.
 //
-// All CA and endpoint keys use ML-DSA-65.
+// Only explicitly enrolled human leaves may use P-256.
 package ca
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -273,4 +276,26 @@ func CheckCertificate(cert *x509.Certificate) error {
 		return fmt.Errorf("certificate %q must use ML-DSA-65 for its public key and signature", cert.Subject.CommonName)
 	}
 	return nil
+}
+
+// SignHuman is separate from the ML-DSA-only enrollment path. The registrar
+// must verify the SPKI from the physical enrollment ceremony out of band.
+func (c *CA) SignHuman(data []byte, expected [32]byte, ttl time.Duration) ([]byte, error) {
+	b, rest := pem.Decode(data)
+	if b == nil || b.Type != pemCSR || len(rest) != 0 {
+		return nil, errors.New("expected one human CSR")
+	}
+	csr, e := x509.ParseCertificateRequest(b.Bytes)
+	if e != nil || csr.CheckSignature() != nil || csr.Subject.CommonName == "" || csr.SignatureAlgorithm != x509.ECDSAWithSHA256 || sha256.Sum256(csr.RawSubjectPublicKeyInfo) != expected {
+		return nil, errors.New("human CSR proof or pin mismatch")
+	}
+	pk, ok := csr.PublicKey.(*ecdsa.PublicKey)
+	if !ok || pk.Curve != elliptic.P256() {
+		return nil, errors.New("expected P-256")
+	}
+	der, e := c.sign(csr.Subject.CommonName, nil, pk, x509.ExtKeyUsageClientAuth, ttl, nil)
+	if e != nil {
+		return nil, e
+	}
+	return encode(pemCert, der), nil
 }

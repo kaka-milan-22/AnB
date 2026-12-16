@@ -5,8 +5,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v3/internal/crypto"
-	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v4/internal/crypto"
+	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
 )
 
 // cmdMigrateAAD re-seals every vault entry so its ciphertext is bound to its

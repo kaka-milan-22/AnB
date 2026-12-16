@@ -24,10 +24,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/kaka-milan-22/AnB/v3/internal/eth"
-	"github.com/kaka-milan-22/AnB/v3/internal/keyname"
-	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v3/internal/term"
+	"github.com/kaka-milan-22/AnB/v4/internal/eth"
+	"github.com/kaka-milan-22/AnB/v4/internal/keyname"
+	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v4/internal/term"
 )
 
 const ethDefaultName = "eth"

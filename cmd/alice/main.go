@@ -16,17 +16,17 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/kaka-milan-22/AnB/v3/internal/aclrules"
-	"github.com/kaka-milan-22/AnB/v3/internal/client"
-	"github.com/kaka-milan-22/AnB/v3/internal/crypto"
-	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v3/internal/term"
-	"github.com/kaka-milan-22/AnB/v3/internal/version"
+	"github.com/kaka-milan-22/AnB/v4/internal/aclrules"
+	"github.com/kaka-milan-22/AnB/v4/internal/client"
+	"github.com/kaka-milan-22/AnB/v4/internal/crypto"
+	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v4/internal/term"
+	"github.com/kaka-milan-22/AnB/v4/internal/version"
 )
 
 var envKeyRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-func main() {
+func legacyMain() {
 	if len(os.Args) < 2 {
 		usage()
 	}

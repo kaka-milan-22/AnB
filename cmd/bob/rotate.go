@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v3/internal/crypto"
-	"github.com/kaka-milan-22/AnB/v3/internal/term"
+	"github.com/kaka-milan-22/AnB/v4/internal/crypto"
+	"github.com/kaka-milan-22/AnB/v4/internal/term"
 )
 
 // rotate-master-password — by default re-wraps the existing master keys
@@ -27,6 +27,9 @@ func cmdRotateMasterPassword(args []string) error {
 	parse(fs, args)
 
 	d := bobDir(*dir)
+	if err := operator(d, "Authorize "+fs.Name()+"?"); err != nil {
+		return err
+	}
 	lock, err := lockState(d)
 	if err != nil {
 		return err
@@ -109,6 +112,9 @@ func cmdRotateMasterKey(args []string) error {
 	parse(fs, args)
 
 	d := bobDir(*dir)
+	if err := operator(d, "Authorize "+fs.Name()+"?"); err != nil {
+		return err
+	}
 	lock, err := lockState(d)
 	if err != nil {
 		return err

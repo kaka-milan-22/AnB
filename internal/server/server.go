@@ -14,10 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v3/internal/authz"
-	"github.com/kaka-milan-22/AnB/v3/internal/keyname"
-	"github.com/kaka-milan-22/AnB/v3/internal/keystore"
-	"github.com/kaka-milan-22/AnB/v3/internal/proto"
+	"github.com/kaka-milan-22/AnB/v4/internal/authz"
+	"github.com/kaka-milan-22/AnB/v4/internal/keyname"
+	"github.com/kaka-milan-22/AnB/v4/internal/keystore"
+	"github.com/kaka-milan-22/AnB/v4/internal/proto"
 )
 
 const (
@@ -35,7 +35,17 @@ const (
 //	SERVING, SHUTDOWN, AUTOLOCK, WARN_ALLOW_ALL — bob lifecycle (cmd/bob emits)
 type Emitter func(kind string, kv ...any)
 
+// Sessions reuses the bounded TLS admission loop without enabling v3 RPCs.
+func Sessions(handler func(*tls.Conn), audit Emitter) *Server {
+	if handler == nil {
+		panic("missing protocol handler")
+	}
+	return &Server{session: handler, audit: audit, timeout: 45 * time.Second}
+}
+
 type Server struct {
+	session func(*tls.Conn)
+	timeout time.Duration
 	store   *keystore.Store
 	policy  *authz.Policy
 	audit   Emitter
@@ -53,7 +63,11 @@ func New(store *keystore.Store, policy *authz.Policy, audit Emitter) *Server {
 
 // Serve accepts connections until the listener closes.
 func (s *Server) Serve(ln net.Listener) error {
-	return s.serve(ln, 64, 16, 5*time.Second)
+	timeout := s.timeout
+	if timeout == 0 {
+		timeout = 5 * time.Second
+	}
+	return s.serve(ln, 64, 16, timeout)
 }
 
 func (s *Server) serve(ln net.Listener, maxActive, maxHandshakes int, handshakeTimeout time.Duration) error {
@@ -113,6 +127,10 @@ func (s *Server) serve(ln net.Listener, maxActive, maxHandshakes int, handshakeT
 			}()
 			if err != nil {
 				s.audit("HANDSHAKE_FAIL", "remote", c.RemoteAddr().String())
+				return
+			}
+			if s.session != nil {
+				s.session(tc)
 				return
 			}
 			s.handleConn(tc)

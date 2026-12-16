@@ -1,0 +1,122 @@
+name: Publish Bob
+on: workflow_dispatch
+permissions: {}
+concurrency: ghcr-bob
+env:
+  IMAGE: ghcr.io/kaka-milan-22/anb-bob
+jobs:
+  native:
+    if: github.ref == 'refs/tags/v4.0.0'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build from the annotated main tag and validate hot recovery
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          test "$(git describe --exact-match HEAD)" = v4.0.0
+          git merge-base --is-ancestor HEAD origin/main
+          test "$(go env GOARCH)" = "$ARCH"
+          go mod verify
+          go install filippo.io/age/cmd/...@v1.4.0
+          mkdir "$RUNNER_TEMP/context"
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/context/bob" ./cmd/bob
+          "$RUNNER_TEMP/context/bob" version | grep -F 'bob v4.0.0 (commit '
+          sha256sum "$RUNNER_TEMP/context/bob"
+          docker build --provenance=false -t local-bob -f deploy/Dockerfile "$RUNNER_TEMP/context"
+          scripts/check-image.sh local-bob
+      - name: Push tested platform image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          ref="$IMAGE:build-$GITHUB_RUN_ID-$ARCH"
+          docker tag local-bob "$ref"
+          docker push "$ref"
+          echo "LOCAL_ID linux/$ARCH $(docker image inspect --format '{{.Id}}' local-bob)"
+  index:
+    outputs:
+      digest: ${{ steps.registry.outputs.digest }}
+    needs: native
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    steps:
+      - name: Publish and verify registry index, manifests and image configs
+        id: registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create -t "$IMAGE:4.0.0" -t "$IMAGE:4" -t "$IMAGE:latest" \
+            "$IMAGE:build-$GITHUB_RUN_ID-amd64" "$IMAGE:build-$GITHUB_RUN_ID-arm64"
+          for tag in 4.0.0 4 latest; do
+            docker buildx imagetools inspect --raw "$IMAGE:$tag" > "$tag.json"
+          done
+          cmp 4.0.0.json 4.json
+          cmp 4.json latest.json
+          index=sha256:$(sha256sum latest.json | cut -d' ' -f1)
+          docker buildx imagetools inspect "$IMAGE@$index"
+          echo "digest=$index" >> "$GITHUB_OUTPUT"
+          echo "VERIFIED_INDEX $index"
+          for arch in amd64 arm64; do
+            digest=$(jq -er --arg arch "$arch" '[.manifests[] | select(.platform.os=="linux" and .platform.architecture==$arch)] | select(length==1) | .[0].digest' latest.json)
+            id=$(docker buildx imagetools inspect --raw "$IMAGE@$digest" | jq -er '.config.digest')
+            echo "VERIFIED_PLATFORM linux/$arch $digest $id"
+          done
+  verify:
+    needs: index
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Pull final release and verify default trust, concurrent backup and recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          go install filippo.io/age/cmd/...@v1.4.0
+          arch=$(go env GOARCH)
+          index=${{ needs.index.outputs.digest }}
+          ref="$IMAGE@$index"
+          docker pull "$ref"
+          digest=$(docker buildx imagetools inspect --raw "$ref" | jq -er --arg a "$arch" '.manifests[] | select(.platform.os=="linux" and .platform.architecture==$a) | .digest')
+          config=$(docker buildx imagetools inspect --raw "$IMAGE@$digest" | jq -er '.config.digest')
+          local_id=$(docker image inspect --format '{{.Id}}' "$ref")
+          echo "PULLED linux/$arch $local_id"
+          test "$local_id" = "$config" || test "$local_id" = "$digest" || test "$local_id" = "$index"
+          echo "linux/$arch $local_id" >> scripts/trusted-images.txt
+          docker run --rm --network none "$ref" version | grep -F "bob v4.0.0 (commit $(git rev-parse --short=12 HEAD),"
+          ANB_TEST_DEFAULT_PINS=1 scripts/check-image.sh "$ref"

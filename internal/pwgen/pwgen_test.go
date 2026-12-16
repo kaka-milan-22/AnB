@@ -78,6 +78,27 @@ func TestPassphrase(t *testing.T) {
 	if len(words) != 7776 {
 		t.Fatalf("wordlist: want 7776 words, got %d", len(words))
 	}
+	// EFF includes compounds such as drop-down. A separator can occur
+	// inside a word too, so require a valid decomposition into n words.
+	dict := make(map[string]bool, len(words))
+	for _, word := range words {
+		dict[word] = true
+	}
+	var valid func([]string, int) bool
+	valid = func(parts []string, n int) bool {
+		if n == 0 {
+			return len(parts) == 0
+		}
+		for i := 1; i <= len(parts)-n+1; i++ {
+			if dict[strings.ToLower(strings.Join(parts[:i], "-"))] && valid(parts[i:], n-1) {
+				return true
+			}
+		}
+		return false
+	}
+	if !valid([]string{"Drop", "down", "yo", "yo"}, 2) {
+		t.Fatal("compound words rejected")
+	}
 	trailing := regexp.MustCompile(`^\d{2}$`)
 	for _, n := range []int{3, 5, 12} {
 		p, err := Generate(Passphrase, n)
@@ -85,14 +106,14 @@ func TestPassphrase(t *testing.T) {
 			t.Fatalf("passphrase n=%d: %v", n, err)
 		}
 		segs := strings.Split(p, "-")
-		if len(segs) != n+1 { // n words + a trailing 2-digit number
-			t.Fatalf("passphrase n=%d: want %d segments, got %d (%q)", n, n+1, len(segs), p)
+		if !valid(segs[:len(segs)-1], n) {
+			t.Fatalf("passphrase does not encode %d words", n)
 		}
 		if !trailing.MatchString(segs[len(segs)-1]) {
 			t.Fatalf("passphrase n=%d: bad trailing number %q", n, segs[len(segs)-1])
 		}
 		caps := 0
-		for _, w := range segs[:n] {
+		for _, w := range segs[:len(segs)-1] {
 			if w == "" {
 				t.Fatalf("empty word segment in %q", p)
 			}
