@@ -9,6 +9,7 @@ import (
 )
 
 type Request struct {
+	Ticket   string            `json:"ticket,omitempty"`
 	Version  int               `json:"version"`
 	Op       string            `json:"op"`
 	Key      string            `json:"key,omitempty"`
@@ -27,6 +28,7 @@ type Metadata struct {
 	Bits    int
 }
 type Response struct {
+	Ticket    string     `json:"ticket,omitempty"`
 	Version   int        `json:"version"`
 	Error     string     `json:"error,omitempty"`
 	Identity  string     `json:"identity,omitempty"`
@@ -77,6 +79,11 @@ func (r Request) valid() bool {
 			}
 		}
 		want.Values = r.Values
+	case "approve":
+		if !fpRE.MatchString(r.Ticket) {
+			return false
+		}
+		want.Ticket = r.Ticket
 	case "exec":
 		if !Name(r.Executor) {
 			return false

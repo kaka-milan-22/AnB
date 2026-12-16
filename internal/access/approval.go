@@ -50,7 +50,7 @@ func (r Request) target() string {
 	switch r.Op {
 	case "template", "write":
 		return "file 0600 " + r.Target
-	case "exec":
+	case "exec", "approve":
 		return "Bob executor " + r.Executor
 	case "reveal":
 		return "private operator display"
@@ -70,7 +70,7 @@ func (r Request) keyList(x Executor, v *localvault.Vault) []string {
 		return slices.Sorted(maps.Keys(v.Secrets))
 	case "import":
 		return slices.Sorted(maps.Keys(r.Values))
-	case "exec":
+	case "exec", "approve":
 		return []string{x.Key}
 	default:
 		return []string{r.Key}
@@ -93,7 +93,11 @@ func (s *Service) prepare(t *transaction, now time.Time) bool {
 		ns, _ := keyname.Split(k)
 		c.Namespaces = append(c.Namespaces, ns)
 	}
-	if r.Op == "exec" {
+	if r.Op == "approve" {
+		c.Requester = t.origin
+		c.Target = "Brokered " + t.executorID + " ticket " + r.Ticket
+	}
+	if r.Op == "exec" || r.Op == "approve" {
 		c.Target += " github.com/" + t.executor.Repo
 	}
 	if len(c.Keys) > 256 || c.Channel == "" || len(canonical(c)) > 32768 {
@@ -118,7 +122,7 @@ func authorize(t *transaction, c *tls.Conn, reader *bufio.Reader) bool {
 }
 func (s *Service) verify(t *transaction, now time.Time) bool {
 	c := t.challenge
-	if c == nil || c.Version != Version || c.ID != t.id || c.Instance != s.instance || c.Channel != t.channel || c.Revision != s.policy.Revision || c.Approver != t.peer.Subject.CommonName || c.Requester != c.Approver || c.Fingerprint != t.identity.Fingerprint || c.Operation != t.request.Op || c.Parameters != hash(t.request) || now.UnixMilli() < c.Issued || now.UnixMilli() >= c.Expires {
+	if c == nil || c.Version != Version || c.ID != t.id || c.Instance != s.instance || c.Channel != t.channel || c.Revision != s.policy.Revision || c.Approver != t.peer.Subject.CommonName || (c.Requester != c.Approver && t.request.Op != "approve") || c.Fingerprint != t.identity.Fingerprint || c.Operation != t.request.Op || c.Parameters != hash(t.request) || now.UnixMilli() < c.Issued || now.UnixMilli() >= c.Expires {
 		return false
 	}
 	data, e := os.ReadFile(s.vault.VaultPath())
@@ -145,7 +149,7 @@ func (c Challenge) approve(conn *tls.Conn, profile *tls.Config, r Request, p Pro
 	}
 	leaf := profile.Certificates[0].Leaf
 	now := time.Now().UnixMilli()
-	if leaf == nil || c.Version != Version || c.Requester != leaf.Subject.CommonName || c.Approver != c.Requester || c.Fingerprint != Digest(leaf.Raw) || !fpRE.MatchString(c.Nonce) || !fpRE.MatchString(c.Instance) || c.Channel == "" || c.Channel != channel(conn) || c.Operation != r.Op || c.Parameters != hash(r) || now >= c.Expires || c.Issued > now+2000 || c.Expires-c.Issued > 120000 || c.Expires <= c.Issued {
+	if leaf == nil || c.Version != Version || c.Approver != leaf.Subject.CommonName || (c.Approver != c.Requester && r.Op != "approve") || c.Fingerprint != Digest(leaf.Raw) || !fpRE.MatchString(c.Nonce) || !fpRE.MatchString(c.Instance) || c.Channel == "" || c.Channel != channel(conn) || c.Operation != r.Op || c.Parameters != hash(r) || now >= c.Expires || c.Issued > now+2000 || c.Expires-c.Issued > 120000 || c.Expires <= c.Issued {
 		return Proof{}, denied
 	}
 	summary := fmt.Sprintf("Requester: %s\nOperation: %s\nKeys: %s\nDestination: %q\nPolicy: %d\nExpires: %s\nParameters SHA-256: %s\nRequest: %s\nThis may change secrets or expose plaintext. Deny unexpected requests.", c.Requester, c.Operation, canonical(c.Keys), c.Target, c.Revision, time.UnixMilli(c.Expires).UTC().Format(time.RFC3339), c.Parameters, c.ID)

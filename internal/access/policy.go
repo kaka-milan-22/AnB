@@ -53,9 +53,10 @@ type Scope struct {
 	Executors  []string `json:"executors"`
 }
 type Executor struct {
-	Kind string `json:"kind"`
-	Key  string `json:"key"`
-	Repo string `json:"repo"`
+	Approval bool   `json:"require_approval,omitempty"`
+	Kind     string `json:"kind"`
+	Key      string `json:"key"`
+	Repo     string `json:"repo"`
 }
 
 var (
@@ -212,6 +213,12 @@ func (p *Policy) allows(id Identity, r Request) bool {
 	case "list", "audit", "has", "metadata":
 		return slices.Contains(s.Operations, "metadata") && (r.Key == "" || s.contains(r.Key))
 	case "create":
+		// Reserve service credentials even after an operator deletes one.
+		for _, x := range p.Executors {
+			if x.Key == r.Key {
+				return false
+			}
+		}
 		return slices.Contains(s.Operations, "create") && s.contains(r.Key)
 	case "exec":
 		return slices.Contains(s.Operations, "exec") && slices.Contains(s.Executors, r.Executor) && s.contains(p.Executors[r.Executor].Key)

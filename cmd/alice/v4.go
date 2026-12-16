@@ -37,6 +37,7 @@ ANB_PROFILE selects credentials only (default agent -> agent-default).
   identity list | identity current | identity inspect | doctor | approval status
   status | list | has KEY | get KEY | audit | policy check | gen
   set KEY (--stdin | --from-env NAME | --generate)     create only
+  approve TICKET                                      human approval for a brokered request
   exec --operation ID                                 fixed Bob capability
 Human approval required:
   set KEY --force (replace only) | rm KEY | import JSON_FILE (insert only)
@@ -378,6 +379,11 @@ func operation(cmd string, a []string) (access.Request, error) {
 		default:
 			return r, bad
 		}
+	case "approve":
+		if len(a) != 1 {
+			return r, bad
+		}
+		r.Ticket = a[0]
 	case "exec":
 		if len(a) != 2 || a[0] != "--operation" {
 			return r, bad

@@ -14,6 +14,7 @@ import (
 	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
 	"github.com/kaka-milan-22/AnB/v3/internal/server"
 	"golang.org/x/sys/unix"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -29,16 +30,18 @@ type quota struct {
 	used  int
 }
 type Service struct {
-	mu       sync.Mutex
-	keys     *keystore.Store
-	vault    *localvault.Store
-	policy   *Policy
-	instance string
-	audit    server.Emitter
-	limits   map[string]*quota
-	sessions map[*tls.Conn]context.CancelFunc
-	offline  bool
-	pending  map[string]string
+	tickets   map[string]ticket
+	transport http.RoundTripper
+	mu        sync.Mutex
+	keys      *keystore.Store
+	vault     *localvault.Store
+	policy    *Policy
+	instance  string
+	audit     server.Emitter
+	limits    map[string]*quota
+	sessions  map[*tls.Conn]context.CancelFunc
+	offline   bool
+	pending   map[string]string
 }
 
 func New(dir string, keys *keystore.Store, audit server.Emitter) (*Service, error) {
@@ -46,7 +49,7 @@ func New(dir string, keys *keystore.Store, audit server.Emitter) (*Service, erro
 	if e != nil {
 		return nil, e
 	}
-	s := &Service{pending: map[string]string{}, keys: keys, vault: localvault.Open(dir), policy: p, instance: randomID(), audit: audit, limits: map[string]*quota{}, sessions: map[*tls.Conn]context.CancelFunc{}}
+	s := &Service{tickets: map[string]ticket{}, pending: map[string]string{}, keys: keys, vault: localvault.Open(dir), policy: p, instance: randomID(), audit: audit, limits: map[string]*quota{}, sessions: map[*tls.Conn]context.CancelFunc{}}
 	if e = CheckVault(s.vault, keys); e != nil {
 		return nil, e
 	}
@@ -99,6 +102,7 @@ func (s *Service) refresh() bool {
 	}
 	if !s.offline || valid {
 		clear(s.pending)
+		clear(s.tickets)
 		for c, cancel := range s.sessions {
 			cancel()
 			c.NetConn().Close()
@@ -188,18 +192,20 @@ func send(c *tls.Conn, r Response) error {
 }
 
 type transaction struct {
-	channel   string
-	request   Request
-	peer      *x509.Certificate
-	id        string
-	ctx       context.Context
-	identity  Identity
-	revision  uint64
-	approval  string
-	challenge *Challenge
-	signature []byte
-	consumed  bool
-	executor  Executor
+	origin, executorID string
+	logKeys            bool
+	channel            string
+	request            Request
+	peer               *x509.Certificate
+	id                 string
+	ctx                context.Context
+	identity           Identity
+	revision           uint64
+	approval           string
+	challenge          *Challenge
+	signature          []byte
+	consumed           bool
+	executor           Executor
 }
 
 func (s *Service) process(t *transaction, c *tls.Conn, reader *bufio.Reader) (out Response) {
@@ -219,7 +225,19 @@ func (s *Service) process(t *transaction, c *tls.Conn, reader *bufio.Reader) (ou
 		}
 		kv := []any{"request_id", t.id, "identity", t.peer.Subject.CommonName, "role", id.Role, "fingerprint", Digest(t.peer.Raw), "operation", t.request.Op, "policy", id.Policy, "revision", t.revision, "executor", t.executor.Kind, "approval_provider", provider, "approval_result", t.approval, "cause", out.Error}
 		if t.executor.Kind != "" {
-			kv = append(kv, "executor_id", t.request.Executor)
+			kv = append(kv, "executor_id", t.executorID)
+		}
+		if t.origin != "" {
+			kv = append(kv, "requester", t.origin, "ticket", t.request.Ticket)
+		}
+		if t.logKeys {
+			if t.challenge != nil {
+				kv = append(kv, "keys", t.challenge.Keys)
+			} else if t.executor.Key != "" {
+				kv = append(kv, "key", t.executor.Key)
+			} else if t.request.Key != "" {
+				kv = append(kv, "key", t.request.Key)
+			}
 		}
 		s.audit(kind, kv...)
 	}()
@@ -263,7 +281,12 @@ func (s *Service) begin(t *transaction) bool {
 	if q.used > id.Rate || !s.policy.allows(id, t.request) {
 		return false
 	}
+	t.logKeys = s.policy.LogKeys
+	t.executorID = t.request.Executor
 	t.executor = s.policy.Executors[t.request.Executor]
+	if t.request.Op == "approve" && !s.lookup(t, now) {
+		return false
+	}
 	if id.Role == "human" && t.request.sensitive() {
 		return s.prepare(t, now)
 	}
@@ -297,7 +320,16 @@ func (s *Service) commit(t *transaction) Response {
 			t.approval = "approved"
 		}
 		t.consumed = true
-		if t.request.Op == "exec" {
+		if t.request.Op == "approve" {
+			if !s.lookup(t, now) || t.origin != t.challenge.Requester {
+				return no
+			}
+			delete(s.tickets, t.request.Ticket)
+		}
+		if t.request.Op == "exec" && id.Role == "agent" && t.executor.Approval {
+			return s.requestApproval(t, now)
+		}
+		if t.request.Op == "exec" || t.request.Op == "approve" {
 			job = s.submit(t)
 			if job == nil {
 				return Response{Error: "executor unavailable"}
