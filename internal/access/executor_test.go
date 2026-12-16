@@ -19,8 +19,9 @@ func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 
 type brokerApproval struct{ *ecdsa.PrivateKey }
 
-func (p brokerApproval) Approve(summary string, digest [32]byte) ([]byte, error) {
-	if !strings.Contains(summary, "Requester: agent-default") || !strings.Contains(summary, "github.com/sample/project") {
+func (p brokerApproval) Approve(c Challenge) ([]byte, error) {
+	digest := c.SigningDigest()
+	if c.Requester != "agent-default" || !strings.Contains(c.Target, "github.com/sample/project") {
 		return nil, errors.New("wrong summary")
 	}
 	return ecdsa.SignASN1(rand.Reader, p.PrivateKey, digest[:])

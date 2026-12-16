@@ -26,8 +26,10 @@ executables. Keep the operator and all agents in the usual interactive account.
 ## Build
 
 Go 1.27.5 or newer. Native macOS arm64 Alice also needs CGO and the Apple SDK.
-A local development build is suitable for Agent tests. Hardware enrollment needs a
+A local development build is suitable for Agent tests. The default hardware provider needs a
 properly signed client with a dedicated Data Protection Keychain access group.
+An [opt-in CryptoKit build](docs/v4/cryptokit.md) supports isolated Touch ID
+tests with device-bound sealed keys on Apple Silicon.
 
 ```sh
 go mod verify

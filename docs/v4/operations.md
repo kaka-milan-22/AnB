@@ -76,6 +76,9 @@ until registered. For a dedicated identity repeat in a new profile, for example
 
 ## 4. Witness Human hardware registration
 
+The following instructions use the default Keychain provider. For isolated
+Apple Silicon tests, see the [CryptoKit variant](cryptokit.md) before enrollment.
+
 Use a trusted Mac, independently signed Alice and a dedicated Keychain access
 group restricted to that build. Verify the application identity, hardened runtime,
 entitlements and absence of debugger entitlements on the actual executable.
@@ -163,8 +166,8 @@ name temporarily when continuity matters. Verify access before retiring the old
 identity. Keep all previous revoked leaf digests. For a lost device or changed
 fingerprints, revoke first if compromise is suspected. Recover on a clean signed
 client with new labels and a new CSR. Hardware private keys are never restored.
-Without Touch ID the current RC denies Human operations. There is no alternate
-provider implementation or emergency TTY fallback.
+Without Touch ID the current RC denies Human operations. Neither provider offers an
+emergency TTY fallback or automatic provider switching.
 
 Stop writes for a consistent backup. Encrypt and store service state, policy,
 checkpoint, revocations, vault, envelope and all required key epochs under

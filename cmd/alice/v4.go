@@ -33,7 +33,7 @@ import (
 
 const help4 = `alice [--profile agent|human|NAME] COMMAND       AnB protocol v4
 ANB_PROFILE selects credentials only (default agent -> agent-default).
-  identity enroll --role agent|human --name NAME --bob HOST:PORT --ca FILE [--label LABEL]
+  identity enroll --role agent|human --name NAME --bob HOST:PORT --ca FILE [--label LABEL] [--provider secure-enclave|cryptokit]
   identity list | identity current | identity inspect | doctor | approval status
   status | list | has KEY | get KEY | audit | policy check | gen
   set KEY (--stdin | --from-env NAME | --generate)     create only
@@ -57,10 +57,12 @@ func main() {
 }
 
 type profile struct {
-	Identity string `json:"identity"`
-	Address  string `json:"address"`
-	Server   string `json:"server"`
-	Label    string `json:"label,omitempty"`
+	Identity   string `json:"identity"`
+	Address    string `json:"address"`
+	Server     string `json:"server"`
+	Label      string `json:"label,omitempty"`
+	Provider   string `json:"provider,omitempty"`
+	SealedHash string `json:"sealed_sha256,omitempty"`
 }
 
 func profiles() string {
@@ -68,6 +70,61 @@ func profiles() string {
 	return filepath.Join(home, ".anb-v4", "profiles")
 }
 func isHuman(name string) bool { return name == "human" || strings.HasPrefix(name, "human-") }
+
+// The administrator-installed profile pins the whole pair. Device-bound
+// blocks stay in the operator's 0600 file, never in a public profile.
+func (p profile) validProvider(human bool) bool {
+	if !human {
+		return p.Label == "" && p.Provider == "" && p.SealedHash == ""
+	}
+	if !access.Name(p.Label) {
+		return false
+	}
+	switch p.Provider {
+	case "", "secure-enclave":
+		return p.SealedHash == ""
+	case "cryptokit":
+		_, err := hex.DecodeString(p.SealedHash)
+		return len(p.SealedHash) == 64 && err == nil && strings.ToLower(p.SealedHash) == p.SealedHash
+	}
+	return false
+}
+
+func (p profile) device(name string) (*hardware.Device, error) {
+	if !isHuman(name) || !access.Name(name) || !p.validProvider(true) {
+		return nil, errors.New("invalid human provider")
+	}
+	if p.Provider != "cryptokit" {
+		return hardware.Open(p.Label, false)
+	}
+	if !hardware.CryptoKitEnabled {
+		return nil, hardware.ErrNoCryptoKit
+	}
+	data, e := readSealed(filepath.Join(profiles(), name, "cryptokit.sealed"), p.SealedHash)
+	if e != nil {
+		return nil, e
+	}
+	return hardware.RestoreCryptoKit(data)
+}
+
+func readSealed(path, pin string) ([]byte, error) {
+	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	st, e := f.Stat()
+	if e != nil || !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+		return nil, errors.New("expected operator-owned 0600 CryptoKit state")
+	}
+	const limit = 64 << 10
+	b, e := io.ReadAll(io.LimitReader(f, limit+1))
+	if e != nil || len(b) == 0 || len(b) > limit || access.Digest(b) != pin {
+		return nil, errors.New("CryptoKit state failed profile pin check")
+	}
+	return b, nil
+}
+
 func config(name string) (profile, *tls.Config, access.Provider, error) {
 	var p profile
 	bad := errors.New("invalid or unenrolled v4 profile")
@@ -91,7 +148,7 @@ func config(name string) (profile, *tls.Config, access.Provider, error) {
 	if e != nil {
 		return p, nil, nil, e
 	}
-	if access.Decode(b, &p) != nil || !access.Name(p.Identity) || p.Address == "" || p.Server == "" {
+	if access.Decode(b, &p) != nil || !access.Name(p.Identity) || p.Address == "" || p.Server == "" || !p.validProvider(isHuman(name)) {
 		return p, nil, nil, bad
 	}
 	roots, e := read("ca.crt")
@@ -111,18 +168,12 @@ func config(name string) (profile, *tls.Config, access.Provider, error) {
 		return p, nil, nil, bad
 	}
 	if isHuman(name) {
-		if !access.Name(p.Label) {
-			return p, nil, nil, bad
-		}
-		device, e := hardware.Open(p.Label, false)
+		device, e := p.device(name)
 		if e != nil {
 			return p, nil, nil, e
 		}
 		cfg, e := mtls.SignerClient(leaf, device.TLS(), roots, p.Server)
 		return p, cfg, device, e
-	}
-	if p.Label != "" {
-		return p, nil, nil, bad
 	}
 	key, e := read("client.key")
 	if e != nil {
@@ -144,8 +195,11 @@ func enroll(profileName string, args []string) error {
 		return e
 	}
 	human := *role == "human"
-	if fs.NArg() != 0 || !access.Name(*name) || *addr == "" || *server == "" || *provider != "secure-enclave" || human != isHuman(profileName) || (!human && (*role != "agent" || *label != "")) {
+	if fs.NArg() != 0 || !access.Name(*name) || *addr == "" || *server == "" || (*provider != "secure-enclave" && !(human && *provider == "cryptokit")) || human != isHuman(profileName) || (!human && (*role != "agent" || *label != "")) {
 		return errors.New(help4)
+	}
+	if *provider == "cryptokit" && !hardware.CryptoKitEnabled {
+		return hardware.ErrNoCryptoKit
 	}
 	roots, e := os.ReadFile(*trust)
 	if e != nil {
@@ -167,6 +221,7 @@ func enroll(profileName string, args []string) error {
 		return e
 	}
 	var csr, key []byte
+	cfg := profile{Identity: *name, Address: *addr, Server: *server}
 	if human {
 		if *label == "" {
 			*label = *name
@@ -174,7 +229,16 @@ func enroll(profileName string, args []string) error {
 		if !access.Name(*label) {
 			return errors.New("invalid hardware label")
 		}
-		d, e := hardware.Open(*label, true)
+		cfg.Label = *label
+		var d *hardware.Device
+		var sealed []byte
+		if *provider == "cryptokit" {
+			cfg.Provider = *provider
+			d, sealed, e = hardware.CreateCryptoKit(*label)
+			cfg.SealedHash = access.Digest(sealed)
+		} else {
+			d, e = hardware.Open(*label, true)
+		}
 		if e != nil {
 			return e
 		}
@@ -192,8 +256,16 @@ func enroll(profileName string, args []string) error {
 			return e
 		}
 		summary := fmt.Sprintf("Identity %s\nTLS SPKI SHA-256 %s\nApproval public key %s\nCA SHA-256 %s", *name, access.Digest(spki), hex.EncodeToString(ap), access.Digest(root.Raw))
+		if cfg.Provider == "cryptokit" {
+			summary += "\nProvider cryptokit\nSealed pair SHA-256 " + cfg.SealedHash
+		}
 		if e = hardware.Display("AnB — Verify on the administrator console", summary); e != nil {
 			return e
+		}
+		if cfg.Provider == "cryptokit" {
+			if e = statefile.Write(filepath.Join(dir, "cryptokit.sealed"), sealed, 0600); e != nil {
+				return e
+			}
 		}
 		fmt.Println(summary)
 	} else {
@@ -205,7 +277,7 @@ func enroll(profileName string, args []string) error {
 			return e
 		}
 	}
-	b, e := json.Marshal(profile{*name, *addr, *server, *label})
+	b, e := json.Marshal(cfg)
 	if e != nil {
 		return e
 	}
@@ -273,7 +345,7 @@ func v4(args []string) error {
 		if cmd == "approval" && (len(a) != 1 || a[0] != "status") {
 			return errors.New(help4)
 		}
-		fmt.Printf("Touch ID hardware capability: %t (requires a signed, entitled client)\n", hardware.Available())
+		fmt.Printf("Touch ID hardware capability: %t; experimental CryptoKit build: %t\n", hardware.Available(), hardware.CryptoKitEnabled)
 		cmd = "status"
 		a = nil
 	case "policy":

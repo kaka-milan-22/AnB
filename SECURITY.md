@@ -50,6 +50,13 @@ signed build. See Apple's [Secure Enclave guide](https://developer.apple.com/doc
 [LAContext](https://developer.apple.com/documentation/localauthentication/lacontext)
 and [macOS Keychain requirements](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains).
 
+The [experimental CryptoKit provider](docs/v4/cryptokit.md) is limited to
+isolated test environments. It stores two device-bound representations in a
+private file whose SHA-256 is pinned by the administrator-installed profile.
+A same-UID process can still copy the representations and solicit a Touch ID
+prompt. Neither the file pin nor a valid signature authenticates the prompt
+or its contents to the operator. Keep production identities separate.
+
 ## Transactions, revocation and executor
 
 Session tickets are disabled. Go's [VerifyConnection](https://pkg.go.dev/crypto/tls#Config)

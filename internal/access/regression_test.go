@@ -185,8 +185,8 @@ func TestApprovalTimeoutAndAudit(t *testing.T) {
 	h.p.Revision++
 	must(t, Apply(h.dir, encode(t, h.p)))
 	_, e := Call(h.addr, h.human, reveal(), mockApproval{key: h.approval, before: func() { time.Sleep(1100 * time.Millisecond) }})
-	if e == nil {
-		t.Fatal("late approval")
+	if e != ErrExpired {
+		t.Fatal("expected challenge expiry", e)
 	}
 	mu.Lock()
 	defer mu.Unlock()

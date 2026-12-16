@@ -7,10 +7,11 @@ import (
 	"crypto/tls"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"fmt"
+	"errors"
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kaka-milan-22/AnB/v4/internal/keyname"
@@ -144,10 +145,50 @@ func (s *Service) verify(t *transaction, now time.Time) bool {
 	return ecdsa.VerifyASN1(pub, h[:], t.signature)
 }
 
+var ErrExpired = errors.New("challenge expired; start a new request")
+
+// SigningDigest derives the exact bytes that Bob verifies from the same
+// structured challenge used for the review. No caller-supplied digest.
+func (c Challenge) SigningDigest() [32]byte { return c.signingDigest() }
+
 // Provider is invoked only after binding the server challenge to this TLS
 // channel, local certificate and request. No CLI command accepts a raw digest.
 type Provider interface {
-	Approve(summary string, digest [32]byte) ([]byte, error)
+	Approve(c Challenge) ([]byte, error)
+}
+
+// Check the human-readable fields independently of Parameters. Bob supplies
+// the executor mapping and the key set of whole-vault scans.
+func (c Challenge) matches(r Request) bool {
+	if c.Operation != r.Op || c.Parameters != hash(r) || c.Revision == 0 || len(c.Keys) != len(c.Namespaces) || len(c.Keys) > 256 {
+		return false
+	}
+	for i, k := range c.Keys {
+		ns, _ := keyname.Split(k)
+		if !validKey(k) || c.Namespaces[i] != ns {
+			return false
+		}
+	}
+	if r.Op == "approve" || r.Op == "exec" {
+		parts := strings.Split(c.Target, " ")
+		repo := parts[len(parts)-1]
+		if len(c.Keys) != 1 || !strings.HasPrefix(repo, "github.com/") || !repoRE.MatchString(strings.TrimPrefix(repo, "github.com/")) {
+			return false
+		}
+		if r.Op == "exec" {
+			return c.Target == r.target()+" "+repo
+		}
+		return len(parts) == 5 && Name(parts[1]) && c.Target == "Brokered "+parts[1]+" ticket "+r.Ticket+" "+repo
+	}
+	if c.Target != r.target() {
+		return false
+	}
+	switch r.Op {
+	case "redact", "read", "scan":
+		return true
+	default:
+		return slices.Equal(c.Keys, r.keyList(Executor{}, nil))
+	}
 }
 
 func (c Challenge) approve(conn *tls.Conn, profile *tls.Config, r Request, p Provider) (Proof, error) {
@@ -156,13 +197,18 @@ func (c Challenge) approve(conn *tls.Conn, profile *tls.Config, r Request, p Pro
 	}
 	leaf := profile.Certificates[0].Leaf
 	now := time.Now().UnixMilli()
-	if leaf == nil || c.Version != Version || c.Approver != leaf.Subject.CommonName || (c.Approver != c.Requester && r.Op != "approve") || c.Fingerprint != Digest(leaf.Raw) || !fpRE.MatchString(c.Nonce) || !fpRE.MatchString(c.Instance) || c.Channel == "" || c.Channel != channel(conn) || c.Operation != r.Op || c.Parameters != hash(r) || now >= c.Expires || c.Issued > now+2000 || c.Expires-c.Issued > 120000 || c.Expires <= c.Issued {
+	if leaf == nil || c.Version != Version || c.Approver != leaf.Subject.CommonName || (c.Approver != c.Requester && r.Op != "approve") || c.Fingerprint != Digest(leaf.Raw) || !fpRE.MatchString(c.Nonce) || !fpRE.MatchString(c.Instance) || c.Channel == "" || c.Channel != channel(conn) || !c.matches(r) || !Name(c.Requester) || !fpRE.MatchString(c.ID) || !fpRE.MatchString(c.Snapshot) || c.Issued > now+2000 || c.Expires-c.Issued > 120000 || c.Expires <= c.Issued {
 		return Proof{}, denied
 	}
-	summary := fmt.Sprintf("Requester: %s\nApprover: %s\nOperation: %s\nKeys: %s\nDestination: %q\nPolicy: %d\nExpires: %s\nParameters SHA-256: %s\nRequest: %s\nThis may change secrets or expose plaintext. Deny unexpected requests.", c.Requester, c.Approver, c.Operation, canonical(c.Keys), c.Target, c.Revision, time.UnixMilli(c.Expires).UTC().Format(time.RFC3339), c.Parameters, c.ID)
-	sig, e := p.Approve(summary, c.signingDigest())
-	if e != nil || time.Now().UnixMilli() >= c.Expires {
-		return Proof{}, denied
+	if now >= c.Expires {
+		return Proof{}, ErrExpired
+	}
+	sig, e := p.Approve(c)
+	if time.Now().UnixMilli() >= c.Expires {
+		return Proof{}, ErrExpired
+	}
+	if e != nil {
+		return Proof{}, e
 	}
 	return Proof{Version, c.ID, sig}, nil
 }

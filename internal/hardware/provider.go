@@ -1,5 +1,5 @@
-// Package hardware exposes distinct TLS and operation keys. Only public
-// points and signatures cross the native boundary.
+// Package hardware exposes distinct TLS and operation keys. Native bridges return
+// public points, signatures and optionally device-bound encrypted blocks.
 package hardware
 
 import (
@@ -8,13 +8,17 @@ import (
 	"crypto/elliptic"
 	"errors"
 	"io"
+	"sync/atomic"
+	"time"
+
+	"github.com/kaka-milan-22/AnB/v4/internal/access"
 )
 
 var unavailable = errors.New("Secure Enclave / Touch ID unavailable or denied; verify signing entitlements and enrollment")
 
 type signer struct {
-	tag    string
-	public *ecdsa.PublicKey
+	signDigest func([]byte, string) ([]byte, error)
+	public     *ecdsa.PublicKey
 }
 
 func (s *signer) Public() crypto.PublicKey { return s.public }
@@ -25,8 +29,11 @@ func (s *signer) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([]byt
 	return s.sign(digest, "Authenticate the AnB human identity")
 }
 func (s *signer) sign(digest []byte, reason string) ([]byte, error) {
-	sig, e := native(s.tag, false, digest, reason)
-	if e != nil || !ecdsa.VerifyASN1(s.public, digest, sig) {
+	sig, e := s.signDigest(digest, reason)
+	if e != nil {
+		return nil, e
+	}
+	if !ecdsa.VerifyASN1(s.public, digest, sig) {
 		return nil, unavailable
 	}
 	return sig, nil
@@ -36,11 +43,34 @@ type Device struct{ tls, approval *signer }
 
 func (d *Device) TLS() crypto.Signer              { return d.tls }
 func (d *Device) ApprovalPublic() ([]byte, error) { return d.approval.public.Bytes() }
-func (d *Device) Approve(summary string, h [32]byte) ([]byte, error) {
-	if len(summary) > 4096 || !dialog("AnB — Approval Required", summary, true) {
+
+var (
+	ErrCancelled      = errors.New("operation cancelled by user")
+	ErrTouchCancelled = errors.New("Touch ID cancelled")
+	ErrTouchFailed    = errors.New("Touch ID authentication failed or unavailable")
+	reviewing         atomic.Bool
+)
+
+func (d *Device) Approve(c access.Challenge) ([]byte, error) {
+	h := c.SigningDigest()
+	if !reviewing.CompareAndSwap(false, true) {
+		return nil, errors.New("another approval in progress")
+	}
+	defer reviewing.Store(false)
+	if len(c.ID) != 64 {
 		return nil, unavailable
 	}
-	return d.approval.sign(h[:], "Approve this AnB operation")
+	if time.Now().UnixMilli() >= c.Expires {
+		return nil, access.ErrExpired
+	}
+	reason, err := review(c)
+	if err != nil {
+		return nil, err
+	}
+	if time.Now().UnixMilli() >= c.Expires {
+		return nil, access.ErrExpired
+	}
+	return d.approval.sign(h[:], reason)
 }
 func Display(title, text string) error {
 	if !dialog(title, text, false) {
@@ -65,7 +95,9 @@ func Open(label string, create bool) (*Device, error) {
 		if e != nil {
 			return nil, e
 		}
-		return &signer{tag, pk}, nil
+		return &signer{public: pk, signDigest: func(digest []byte, reason string) ([]byte, error) {
+			return native(tag, false, digest, reason)
+		}}, nil
 	}
 	tls, e := open("tls")
 	if e != nil {

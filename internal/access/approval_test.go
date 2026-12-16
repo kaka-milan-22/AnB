@@ -6,7 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"strings"
+
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -19,8 +19,9 @@ type mockApproval struct {
 	deny   bool
 }
 
-func (m mockApproval) Approve(summary string, h [32]byte) ([]byte, error) {
-	if m.deny || !strings.Contains(summary, "Requester: operator") {
+func (m mockApproval) Approve(c Challenge) ([]byte, error) {
+	h := c.SigningDigest()
+	if m.deny || c.Requester != "operator" {
 		return nil, errors.New("cancelled")
 	}
 	sig, e := ecdsa.SignASN1(rand.Reader, m.key, h[:])
