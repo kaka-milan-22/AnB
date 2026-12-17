@@ -17,3 +17,18 @@ assert backup["expired"](names, names[-1]) == names[2::-1]
 assert backup["expired"](names[:10], names[9]) == []
 assert names[0] not in backup["expired"](names, names[0])
 print("PASS: cross-revision retention and archive names")
+
+old = {"sha256": "1"*64, "spki_sha256": "2"*64, "approval_key": "04"+"3"*128}
+base = {"revision": 7, "identities": {"operator": old}}
+for extra in [{}, {"revoked": None}, {"revoked": []}, {"revoked": ["4"*64]}]:
+    policy = restore["rotate"](base | extra, "5"*64, "6"*64, "04"+"7"*128)
+    assert set(policy["revoked"]) == {"1"*64, "2"*64, *(extra.get("revoked") or [])}
+for invalid in ["", False, {}, ["bad"]]:
+    try:
+        restore["rotate"](base | {"revoked": invalid}, "5"*64, "6"*64, "04"+"7"*128)
+    except ValueError:
+        continue
+    raise AssertionError("accepted malformed revocations")
+assert restore["allowed"]("anb-bob-prod-previous-500.log.age")
+assert restore["allowed"]("anb-bob-previous.log.age")
+print("PASS: absent, null, retained and invalid revocations")

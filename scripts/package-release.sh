@@ -4,9 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 dest=${1:?output directory outside checkout}
 pins=${2:?verified registry pins file}
-prior=${3:?verified v5.0.1 Darwin archive}
+prior=${3:?verified v5.0.2 Darwin archive}
 hash(){ shasum -a 256 < "$1" | awk '{print $1}'; }
-[[ $(hash "$prior") == a62849ea0bb5ff2e4c8c7968f61592962cd003b7f336a44eab691497b5a5794f ]]
+[[ $(hash "$prior") == ab653a0b80047a33cfca79017e32e0a9e73e2cc60e4c7b8736ce2040ad994817 ]]
 # Registry evidence lists config, manifest, then index per platform.
 image=$(awk '$1=="linux/arm64"{print $2;exit}' "$pins")
 [[ $image =~ ^sha256:[a-f0-9]{64}$ ]]
@@ -40,22 +40,22 @@ for target in darwin-arm64 linux-arm64 linux-amd64; do
   if [[ $target == darwin-arm64 ]]; then
     cp "$tmp/codecs/$target" "$pkg/scripts/codecs/"
     CGO_ENABLED=0 go build -trimpath -o "$pkg/alice" ./cmd/alice
-    tar -xOf "$prior" AnB-v5.0.1-darwin-arm64/alice-signer > "$pkg/alice-signer"
+    tar -xOf "$prior" AnB-v5.0.2-darwin-arm64/alice-signer > "$pkg/alice-signer"
     chmod 755 "$pkg/alice-signer"
     [[ $(hash "$pkg/alice-signer") == 02f8320f29cfecdc0395933bf9e9de52d5fa9c357ba623b9abfb963a810d96f3 ]]
     codesign --verify --strict "$pkg/alice-signer"
     "$pkg/alice-signer" version | grep -F "1.0.1 IPC 1 wire 401"
-    cp -R scripts/candidates "$pkg/scripts/"
+    cp scripts/{alice,install.sh,deployment.sh,rollback.sh} "$pkg/scripts/"
     go build -trimpath -o "$pkg/bob" ./cmd/bob
     cp scripts/{anb-start.command,anb-restore.command,anb-backup-sets.py} "$pkg/scripts/"
-    for file in anb-backup-all.sh anb_restore.py; do
+    for file in anb-backup-all.sh anb_restore.py upgrade.sh; do
       sed -e "s/@ALICE@/$(hash "$pkg/alice")/g" -e "s/@BOB@/$(hash "$pkg/bob")/g" \
           -e "s/@DARWIN_CODEC@/$(hash "$tmp/codecs/darwin-arm64")/g" \
           -e "s/@LINUX_CODEC@/$(hash "$tmp/codecs/linux-arm64")/g" \
           -e "s/@HELPER@/$(hash "$pkg/scripts/vault.sh")/g" -e "s/@IMAGE@/$image/g" \
           "scripts/$file" > "$pkg/scripts/$file"
     done
-    chmod 755 "$pkg/scripts/anb-backup-all.sh"
+    chmod 755 "$pkg/scripts/anb-backup-all.sh" "$pkg/scripts/upgrade.sh"
     bash -n "$pkg/scripts/anb-backup-all.sh"
     "$pkg/scripts/anb-restore.command" --help >/dev/null
     for binary in "$pkg/alice" "$pkg/bob" "$pkg/scripts/codecs/darwin-arm64"; do

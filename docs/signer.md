@@ -40,7 +40,7 @@ scripts/cryptokit.sh signer-build bin/alice-signer
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o bin/bob ./cmd/bob
 ```
 
-scripts/candidates 下仅为候选脚本。安装前须从独立可信渠道核对安装工具、launcher、CLI 与 signer 的 SHA-256。将已审查副本放进 Administrator 保护的 staging 目录。禁止以 root 直接执行用户可写的工作树。下列变量指向已核验的副本和独立记录的摘要。首次安装不覆盖同名 signer 或 launcher。
+使用 Release 中的 scripts/install.sh 和 scripts/alice。安装前须从独立可信渠道核对安装工具、launcher、CLI 与 signer 的 SHA-256。将已审查副本放进 Administrator 保护的 staging 目录。禁止以 root 直接执行用户可写的工作树。下列变量指向已核验的副本和独立记录的摘要。首次安装不覆盖同名 signer 或 launcher。
 
 ```sh
 sudo "$INSTALL" signer-init "$SIGNER" "$SIGNER_SHA256"
@@ -57,7 +57,7 @@ sudo "$INSTALL" cli "$CLI" "$CLI_SHA256"
 2. 在隔离环境验证 Bob 支持 Terminal Reveal，再切换至核验过的镜像。保持原 Volume、端口、UID、安全选项与唯一 writer，不迁移或重建 Vault。验证旧客户端查询。此次 signer 拆分不要求进一步变更 Bob。
 3. 安装固定 signer 和 CLI，使用 [Enrollment](cryptokit.md) 的独立 staging 名称如 prod-next 和 operator CN，核对可信原生窗口中的 CA、Bob 地址、TLS SPKI、Approval 公钥与 sealed pin。由离线 Administrator 签发新证书。不要复用或修改旧 Keychain item。
 4. 在维护窗口通过更高 revision 的 policy-apply 替换唯一 operator。当前 revision 2 时新 revision 至少为 3。保留历史吊销项，并在这一次变更中吊销原叶证书。401 不允许新旧 operator 同时注册，也不允许替换后再补吊销。保持 Executor、配额、隔离规则不变。安装核验后的公开 Profile 到 prod，核对证书与 Policy。
-5. 将候选 deployment.sh 作为受保护的 /Library/AnB/scripts/deployment.sh 安装，目录及文件 root 所有，禁止用户写、Symlink 和额外 ACL。/Library/AnB/deployment 是 root 保护的单行文本，空格分隔完整容器 ID、sha256:镜像ID、operator 叶证书 SHA-256、最低 revision。用实际核验值，不要沿用旧证书或容器 ID。候选 anb-start.command 仍核对原 Volume、创建时间、端口、TTY、身份与配额。使用 --check 先验证。候选 backup.sh 放在对应受保护源码树 scripts/candidates 下，复用上级 vault.sh 和同一镜像 pin。保留 Go module 及 scripts/backup，先在隔离环境验证恢复。
+5. 将 deployment.sh 作为受保护的 /Library/AnB/scripts/deployment.sh 安装，目录及文件 root 所有，禁止用户写、Symlink 和额外 ACL。/Library/AnB/deployment 是 root 保护的单行文本，空格分隔完整容器 ID、sha256:镜像ID、operator 叶证书 SHA-256、最低 revision。用实际核验值，不要沿用旧证书或容器 ID。anb-start.command 仍核对原 Volume、创建时间、端口、TTY、身份与配额。使用 --check 先验证。完整备份使用受保护 Release 中的 scripts/vault.sh backup-all。保留 Go module 及 scripts/backup，先在隔离环境验证恢复。
 6. 验证 doctor、policy check、Metadata、已授权测试 Key、旧证书拒绝、审计和 Vault 完整性再开放写入。单独切换用户入口，不自动改写任何调用工具的权限或配置。
 
 ## 三种升级和回退

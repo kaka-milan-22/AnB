@@ -22,7 +22,7 @@ Encryption: -r or ANB_AGE_RECIPIENT (age1pq1...). Decryption: -i or ANB_AGE_IDEN
 ANB_V4_BACKUP_DIR defaults to ~/anb-backups/v4. ANB_V4_DOCKER selects a local Docker CLI.
 USAGE
 }
-die(){ printf 'anb-vault-v4: %s\n' "$*" >&2; exit 1; }
+die(){ printf 'vault: %s\n' "$*" >&2; exit 1; }
 root=$(cd -P "$(dirname "$0")/.." && pwd)
 action=${1:---help}
 case "$action" in

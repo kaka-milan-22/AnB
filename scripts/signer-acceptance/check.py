@@ -99,7 +99,7 @@ def installation(d):
     # Keep the install logic and manifest changes. Substitute only the
     # installation root and ownership for a disposable unprivileged run.
     for name in ["alice","install.sh"]:
-        src=(root/"scripts/candidates"/name).read_text()
+        src=(root/"scripts"/name).read_text()
         src=src.replace("/Library/AnB",str(d)).replace("in / /Library ","in ")
         src=src.replace("$EUID == 0",f"$EUID == {os.getuid()}")
         src=src.replace('stat -f %u "$1") == 0',f'stat -f %u "$1") == {os.getuid()}')

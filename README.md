@@ -2,9 +2,9 @@
 
 Alice 是唯一受支持的客户端，Bob 是唯一授权中心。每个环境注册一个 Identity。同一 UID 下的用户、脚本和 AI 工具使用相同的命令和权限。当前源码使用 **wire / Policy 401**，首次从单体 Alice 迁移需重新 enrollment，之后兼容的 CLI 可独立升级。
 
-## v5.0.2
+## v5.0.3
 
-[下载与校验](https://github.com/kaka-milan-22/AnB/releases/tag/v5.0.2) · [Docker](docs/docker.md) · [备份与恢复](docs/backup.md) · [升级说明](docs/release.md)
+[下载与校验](https://github.com/kaka-milan-22/AnB/releases/tag/v5.0.3) · [Docker](docs/docker.md) · [备份与恢复](docs/backup.md) · [升级说明](docs/release.md)
 
 ```text
 Alice CLI → IPC v1 → alice-signer 1.0.1 → mTLS / Wire 401 → Bob
@@ -20,9 +20,9 @@ Alice CLI → IPC v1 → alice-signer 1.0.1 → mTLS / Wire 401 → Bob
 
 macOS arm64 提供硬件客户端。Bob 支持 Linux arm64 和 amd64。Wire 401 是协议编号，与产品版本独立。旧 Wire 4 部署先读 [迁移指南](docs/operations.md)，备份并验证恢复。兼容的 CLI 可以独立升级。**不要直接覆盖已绑定 Keychain ACL 的 signer**。同版本重新构建也可能改变 CDHash。
 
-### 从 v5.0.1 升级
+### 从 v5.0.2 升级
 
-保留现有官方 signer 1.0.1。CLI 和 Bob 可分别升级，无需重新 enrollment。macOS arm64 Release 同时是离线恢复包。请独立保管包的 SHA-256，以及 age identity、Bob 和 CA 口令、Google 账户恢复方式。
+使用 [upgrade.sh 和 rollback.sh](docs/upgrade.md) 管理标准 OrbStack 部署。保留现有官方 signer 1.0.1。CLI 和 Bob 可分别升级，无需重新 enrollment。macOS arm64 Release 同时是离线恢复包。请独立保管包的 SHA-256，以及 age identity、Bob 和 CA 口令、Google 账户恢复方式。
 
 [安装](docs/installation.md) · [升级](docs/upgrade.md) · [完整备份](docs/backup.md) · [裸机恢复](docs/disaster-recovery.md) · [年度演练](docs/annual-drill.md) · [排障](docs/troubleshooting.md)
 

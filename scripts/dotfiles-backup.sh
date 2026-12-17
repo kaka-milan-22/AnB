@@ -1,7 +1,7 @@
 #!/bin/sh
 #
 # dotfiles-backup.sh — scan / backup / restore / list your dotfiles + Claude
-# and Codex skills as a single age-encrypted tarball. Sibling of anb-vault.sh: same age +
+# and Codex skills as a single age-encrypted tarball. Independent dotfiles utility: same age +
 # tar model, no chezmoi, no lock-in (restore is plain `age -d | tar -x`).
 #
 #   dotfiles-backup.sh scan

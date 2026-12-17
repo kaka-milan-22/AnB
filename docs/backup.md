@@ -2,7 +2,7 @@
 
 ## 完整备份到 Google Drive
 
-在核验过的 v5.0.2 Darwin Release 目录执行。此模式面向 OrbStack 的 anb-bob-prod、root 保护的 deployment、官方 signer 1.0.1、Policy revision 至少 4，以及受信的 v5.0.1 或 v5.0.2 arm64 Bob。备份期间暂停证书和 Policy 变更。
+在核验过的 v5.0.3 Darwin Release 目录执行。此模式面向 OrbStack 的 anb-bob-prod、root 保护的 deployment、官方 signer 1.0.1、Policy revision 至少 4，以及受信的 v5.0.1、v5.0.2 或 v5.0.3 arm64 Bob。备份期间暂停证书和 Policy 变更。
 
 ```sh
 export ANB_BACKUP_REMOTE='gdrive:Backups'
@@ -12,6 +12,8 @@ export ANB_AGE_RECIPIENT="$(age-keygen -y "$ANB_AGE_IDENTITY")"
 ./scripts/vault.sh backup-all
 ./scripts/anb-restore.command list
 ```
+
+`--check` 检查身份文件路径、依赖和远端目录读取权限。只有完整备份才会实测解密、上传与回读。
 
 使用 age 1.4 的 PQ recipient。建议另设 ANB_OFFLINE_AGE_IDENTITY 和 ANB_OFFLINE_AGE_RECIPIENT 保护 CA。完整包包含 Bob、operator、离线 CA、部署材料、Image 和日志。上传到 remote 下的 AnB-401-full，回读匹配后保留 10 套，清除本次本地 staging。失败时检查残留密文和远端状态。记录外层 SHA-256 和 Policy checkpoint，照[灾备手册](disaster-recovery.md)运行 verify。普通 backup 子命令有独立的本地保留策略。
 
@@ -23,7 +25,7 @@ export ANB_AGE_RECIPIENT="$(age-keygen -y "$ANB_AGE_IDENTITY")"
 
 ## 生产启动与检查
 
-运行 `scripts/candidates/anb-start.command --check` 核对本机容器、镜像、Volume、端口、Alice 和 operator 证书。无参数时，若容器已停止，脚本启动并附加 TTY。只在 `Bob master password: ` 提示处输入密码。看到 SERVING 后按 Ctrl+P 再按 Ctrl+Q。脚本不会重启运行中的容器。
+运行 `scripts/anb-start.command --check` 核对本机容器、镜像、Volume、端口、Alice 和 operator 证书。无参数时，若容器已停止，脚本启动并附加 TTY。只在 `Bob master password: ` 提示处输入密码。看到 SERVING 后按 Ctrl+P 再按 Ctrl+Q。脚本不会重启运行中的容器。
 
 新归档使用 `anb-401-` 前缀，保留策略不会删除旧 `anb-v4-` 文件。旧协议归档应使用原 wire 4 工具在隔离环境中校验、恢复。禁止用旧 Policy 覆盖当前生产卷。
 

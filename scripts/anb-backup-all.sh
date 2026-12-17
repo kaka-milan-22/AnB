@@ -1,6 +1,11 @@
 #!/bin/bash -p
 set -euo pipefail
 umask 077
+here=$(cd -P "$(dirname "$0")" && pwd)
+if [[ ! -d $here/codecs && -f $here/local-release.sh ]]; then
+  source "$here/local-release.sh"
+  dispatch_release anb-backup-all.sh "$@"
+fi
 ulimit -c 0
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin
 unset ANB_BOB_PASSWORD DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_API_VERSION DOCKER_TLS
@@ -28,15 +33,15 @@ secure_file "$B/alice-signer.sha256"
 cli=$(cat "$B/cli.sha256")
 [[ $(cat "$B/alice-signer.sha256") == 02f8320f29cfecdc0395933bf9e9de52d5fa9c357ba623b9abfb963a810d96f3 ]]
 [[ $cli =~ ^[0-9a-f]{64}$ ]]
-[[ $I == @IMAGE@ || $I == sha256:344f9afa22903f6d8ca1547f51655ec3e3c664cb07c4e018c2b103f296843b3b ]]
+[[ $I == @IMAGE@ || $I == sha256:9e4aa3f10e9738064e2492f4f50a806fcd512b68836d5ea83a19b68f93c834f6 || $I == sha256:344f9afa22903f6d8ca1547f51655ec3e3c664cb07c4e018c2b103f296843b3b ]]
 pin "$cli" "$B/bin/alice-$cli"
 pin 02f8320f29cfecdc0395933bf9e9de52d5fa9c357ba623b9abfb963a810d96f3 "$B/bin/alice-signer"
 codesign --verify --strict "$B/bin/alice-signer"
 [[ $(docker inspect -f '{{.Id}} {{.Image}} {{.State.Status}}' anb-bob-prod) == "$C $I running" ]]
-[[ ${1:-} != --check ]] || { echo 'Release, installed binaries and running image verified.'; exit 0; }
+
 remote=${ANB_BACKUP_REMOTE:-}
 if [[ ${1:-} == --help ]]; then echo 'backup-all [--check] Upload 10 encrypted generations to Google Drive. No local retention.'; exit; fi
-[[ $# == 0 && -t 0 && -t 1 ]] || exit 1
+[[ $# == 0 || ( $# == 1 && $1 == --check ) ]] || exit 1
 command -v uv >/dev/null
 [[ $remote =~ ^[A-Za-z0-9_-]+:[^/].* ]] || { echo 'Set ANB_BACKUP_REMOTE to a remote folder.' >&2; exit 1; }
 command -v rclone >/dev/null
@@ -49,6 +54,14 @@ ca_id=${ANB_OFFLINE_AGE_IDENTITY:-$id}
 if [[ $ca_pub == "$pub" ]]; then echo 'Offline CA uses the same age recipient. Store separately.'; fi
 "$scripts/anb-start.command" --check
 "$B/bin/alice" --profile prod policy check | jq -e --argjson r "$REV" '.revision==$r' >/dev/null
+if [[ ${1:-} == --check ]]; then
+  for tool in age age-keygen shasum tar; do command -v "$tool" >/dev/null; done
+  [[ -r $id && -r $ca_id ]] || { echo 'Age identity unavailable.' >&2; exit 1; }
+  rclone lsf --max-depth 1 -- "$remote" >/dev/null
+  echo 'Deployment, tools, identity paths and remote listing verified. Upload and decryption not tested.'
+  exit 0
+fi
+[[ -t 0 && -t 1 ]] || exit 1
 export ANB_V4_BACKUP_IMAGE="$I" ANB_V4_DOCKER=/usr/local/bin/docker
 base=/private/tmp/anb-full-$UID
 [[ ! -L $base ]] && { [[ -d $base ]] || mkdir -m 700 "$base"; }
@@ -89,10 +102,13 @@ docker image save "$I" | age -r "$pub" > bob-image.tar.age
 for f in deployment.tar.age bob-image.tar.age; do
   age -d -i "$id" "$f" | tar -tf - >/dev/null
 done
-for name in anb-bob-prod anb-bob-prod-previous-500; do
-  if [[ $name == anb-bob-prod-previous-500 && -z $(docker ps -aq --filter 'name=^/anb-bob-prod-previous-500$') ]]; then continue; fi
-  docker logs --timestamps "$name" 2>&1 | age -r "$pub" > "$name.log.age"
-  age -d -i "$id" "$name.log.age" >/dev/null
+previous=$(docker ps -a --filter 'status=exited' --format '{{.Names}}' | awk '/^anb-bob-prod-previous-[0-9]+$/ && !seen++ {print}')
+for name in anb-bob-prod "$previous"; do
+  [[ -n $name ]] || continue
+  log=anb-bob-prod.log.age
+  if [[ $name != anb-bob-prod ]]; then log=anb-bob-previous.log.age; fi
+  docker logs --timestamps "$name" 2>&1 | age -r "$pub" > "$log"
+  age -d -i "$id" "$log" >/dev/null
 done
 [[ $(docker inspect -f '{{.Id}} {{.Image}} {{.State.Status}}' anb-bob-prod) == "$C $I running" ]]
 shasum -a 256 ./*.age offline/*.age > SHA256SUMS

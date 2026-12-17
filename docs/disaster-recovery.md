@@ -1,6 +1,6 @@
 # AnB 整机灾备手册
 
-适用 Apple Silicon Mac、AnB v5.0.2、alice-signer 1.0.1、Wire / Policy 401、IPC 1。目标是用原 Vault 和离线 CA 恢复服务，在新 Mac 上更换两把硬件 Key，并吊销旧设备的 operator。原电脑无需开机。
+适用 Apple Silicon Mac、AnB v5.0.3、alice-signer 1.0.1、Wire / Policy 401、IPC 1。目标是用原 Vault 和离线 CA 恢复服务，在新 Mac 上更换两把硬件 Key，并吊销旧设备的 operator。原电脑无需开机。
 
 ## 现在就做的准备
 
@@ -37,7 +37,7 @@ rclone config                         # 创建名为 gdrive 的 Google Drive rem
 在可信介质上核对工具包摘要。将下面的目录和摘要替换为本人独立保管的值。不要从待验证文件本身计算后当作可信值。
 
 ```bash
-KIT=/Volumes/Recovery/AnB-v5.0.2-darwin-arm64.tar.gz
+KIT=/Volumes/Recovery/AnB-v5.0.3-darwin-arm64.tar.gz
 KIT_SHA='替换为独立记录的恢复包SHA256'
 printf '%s  %s\n' "$KIT_SHA" "$KIT" | shasum -a 256 -c - &&
   mkdir -m 700 "$HOME/AnB-DR" &&
@@ -46,7 +46,7 @@ cd "$HOME/AnB-DR"
 ./scripts/anb-restore.command --help
 ```
 
-直接使用已核验的 macOS arm64 Release。脚本校验随包分发的 CLI、Bob 和 codec，备份中的旧程序不会执行。v5.0.1 的完整备份可恢复，Bob 使用该快照对应的受信 Image。依赖仍需按上文准备。
+直接使用已核验的 macOS arm64 Release。脚本校验随包分发的 CLI、Bob 和 codec，备份中的旧程序不会执行。v5.0.1 和 v5.0.2 的完整备份可恢复，Bob 使用该快照对应的受信 Image。依赖仍需按上文准备。
 
 ## 2. 选择并验证快照
 
@@ -101,7 +101,7 @@ docker ps -a --filter "volume=$V"
 2. 在原生窗口确认 Bob 为 `127.0.0.1:8443`、server 为 `localhost`、Identity 为 `operator`。关闭窗口前独立记下 TLS SPKI SHA-256、Approval public key、sealed pair SHA-256 三项。分别为 64、130（以 04 开头）、64 位十六进制。窗口内的 CA 摘要也要逐字核对。若未核对，停止签发。
 3. 使用新 Mac 的 Secure Enclave 生成新 Dual Key，签发时在 `Bob master password:` 输入离线管理员口令，核对 SPKI 后确认。旧 Profile 和旧 Keychain 项不能迁移到新设备。
 4. 新 Policy 使用旧 revision 加一，保留既有吊销记录、Executor、速率和隔离规则，额外吊销旧 leaf 和 TLS SPKI。确认新证书指纹、公钥与 revision 后输入 `ROTATE`。在隔离管理容器里输入 Bob 口令，核对完整 Policy 和摘要，确认一致才输入 `y`。脚本回读 Policy 和 checkpoint 后才允许启动。
-5. 输入 Bob Master Password。看到 `SERVING` 后先按 Ctrl+P，再按 Ctrl+Q。不要按 Ctrl+C。等待自动验证 Policy、doctor、启动及备份检查。新容器名为 `anb-bob-prod`，仅绑定 loopback，重启策略为 no。Volume ID、创建时间和新 pin 记录在 root 保护的 `/Library/AnB/recovery.json` 与 `/Library/AnB/deployment`。
+5. 输入 Bob Master Password。看到 `SERVING` 后先按 Ctrl+P，再按 Ctrl+Q。不要按 Ctrl+C。等待自动验证 Policy、doctor 和启动状态。新容器名为 `anb-bob-prod`，仅绑定 loopback，重启策略为 no。Volume ID、创建时间和新 pin 记录在 root 保护的 `/Library/AnB/recovery.json` 与 `/Library/AnB/deployment`。
 
 ## 4. 验收与重新建立备份
 
@@ -115,10 +115,9 @@ A=/Library/AnB/bin/alice
 "$A" --profile prod policy check
 docker exec anb-bob-prod /bob version
 ./scripts/anb-start.command --check
-./scripts/vault.sh backup-all --check
 ```
 
-确认 Alice 为 v5.0.2、Bob 版本与受信快照一致、signer 为 1.0.1、IPC 1、Wire 401，operator 证书为新指纹，revision 已增加。不要把旧 Mac 的 pin 填回去。日常可将 `/Library/AnB/bin` 加到 PATH。若继续使用 Codex，先由本人独立复核新指纹和 revision，再同步原有 Skill 的 pin 和最低 revision，保留原有访问范围。
+确认 Alice 为 v5.0.3、Bob 版本与受信快照一致、signer 为 1.0.1、IPC 1、Wire 401，operator 证书为新指纹，revision 已增加。不要把旧 Mac 的 pin 填回去。日常可将 `/Library/AnB/bin` 加到 PATH。若继续使用 Codex，先由本人独立复核新指纹和 revision，再同步原有 Skill 的 pin 和最低 revision，保留原有访问范围。
 
 以下仅限本人在可信终端逐条执行，测试专用随机名称。新增和 Metadata 查询不触发 Touch ID，覆盖、显示和删除各需要一次独立认证。若新增失败，不得继续覆盖或删除。不要将明文贴到外部系统。
 
@@ -139,7 +138,7 @@ export ANB_AGE_RECIPIENT="$(age-keygen -y "$ANB_AGE_IDENTITY")"
 if [[ -n ${ANB_OFFLINE_AGE_IDENTITY:-} ]]; then
   export ANB_OFFLINE_AGE_RECIPIENT="$(age-keygen -y "$ANB_OFFLINE_AGE_IDENTITY")"
 fi
-./scripts/vault.sh backup-all
+./scripts/vault.sh backup-all --check && ./scripts/vault.sh backup-all
 ```
 
 ## 5. 故障处理

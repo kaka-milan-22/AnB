@@ -13,16 +13,16 @@ permissions:
   packages: read
 jobs:
   restore:
-    if: github.ref == 'refs/tags/v5.0.2'
+    if: github.ref == 'refs/tags/v5.0.3'
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: go.mod
           cache: false
@@ -42,15 +42,15 @@ jobs:
           rev=$(git rev-parse --short=12 HEAD)
           root=$PWD
           cd "$RUNNER_TEMP"
-          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v5.0.2/SHA256SUMS" -o SHA256SUMS
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v5.0.3/SHA256SUMS" -o SHA256SUMS
           echo "$CHECKSUM  SHA256SUMS" | sha256sum -c -
-          pkg=AnB-v5.0.2-linux-$(go env GOARCH)
-          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v5.0.2/$pkg.tar.gz" -o "$pkg.tar.gz"
+          pkg=AnB-v5.0.3-linux-$(go env GOARCH)
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v5.0.3/$pkg.tar.gz" -o "$pkg.tar.gz"
           grep -F "  $pkg.tar.gz" SHA256SUMS | sha256sum -c -
           tar -xzf "$pkg.tar.gz"
           cd "$pkg"
           for b in ./alice ./bob ./scripts/codecs/linux-$(go env GOARCH); do
-            "$b" version | grep -F " v5.0.2 (commit $rev,"
+            "$b" version | grep -F " v5.0.3 (commit $rev,"
           done
           ./bob policy-check deploy/deny.json
           cid=$(docker create "$ref")

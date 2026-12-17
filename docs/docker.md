@@ -4,7 +4,7 @@ Use a trusted Linux daemon or an isolated Docker host. Access to the socket give
 
 ## Verify the image
 
-Use the index digest in the [release notes](https://github.com/kaka-milan-22/AnB/releases/tag/v5.0.2) after independent verification. Authenticate to GHCR separately if required by package visibility. Work from a verified, administrator-owned release directory.
+Use the index digest in the [release notes](https://github.com/kaka-milan-22/AnB/releases/tag/v5.0.3) after independent verification. Authenticate to GHCR separately if required by package visibility. Work from a verified, administrator-owned release directory.
 
 ```sh
 export ANB_IMAGE="ghcr.io/kaka-milan-22/anb-bob@${INDEX_DIGEST:?include sha256 prefix}"

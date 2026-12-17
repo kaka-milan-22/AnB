@@ -1,4 +1,4 @@
-"""Operator-only recovery for the encrypted AnB v5.0.1 backup layout."""
+"""Operator-only recovery for the encrypted AnB Wire 401 backup layout."""
 
 import argparse
 import hashlib
@@ -28,15 +28,13 @@ BOB = re.compile(r"anb-401-bob-\d{8}T\d{6}Z-[0-9a-f]{12}\.tar\.age")
 OFF = "offline/anb-401-offline.tar.age"
 OP = "anb-401-operator.tar.age"
 FIXED = {OFF, OP, "deployment.tar.age", "bob-image.tar.age", "anb-bob-prod.log.age"}
-PREVIOUS = "anb-bob-prod-previous-500.log.age"
-IMAGE = "sha256:344f9afa22903f6d8ca1547f51655ec3e3c664cb07c4e018c2b103f296843b3b"
-PACKAGE = "AnB-v5.0.1-darwin-arm64"
-PACKAGE_SHA = "a62849ea0bb5ff2e4c8c7968f61592962cd003b7f336a44eab691497b5a5794f"
-URL = (
-    "https://github.com/kaka-milan-22/AnB/releases/download/v5.0.1/"
-    + PACKAGE
-    + ".tar.gz"
-)
+PREVIOUS = {"anb-bob-previous.log.age", "anb-bob-prod-previous-500.log.age"}
+IMAGE = None
+TRUSTED = {
+    "sha256:344f9afa22903f6d8ca1547f51655ec3e3c664cb07c4e018c2b103f296843b3b",
+    "sha256:9e4aa3f10e9738064e2492f4f50a806fcd512b68836d5ea83a19b68f93c834f6",
+    "@IMAGE@",
+}
 MIB = 1024**2
 
 
@@ -77,44 +75,20 @@ def choices(remote):
     return sorted(names, key=lambda n: (n.split("-")[4], n), reverse=True)
 
 
-def helper_path(tools):
-    return tools / ("scripts/vault.sh" if (tools / "scripts/vault.sh").is_file() else "scripts/anb-vault-v4.sh")
-
-
-def release(args, tmp):
+def release():
     root = Path(__file__).resolve().parent.parent
-    if not args.release and re.fullmatch(HEX, "@ALICE@"):
-        for name, pin in {
-            "alice": "@ALICE@", "bob": "@BOB@", "scripts/vault.sh": "@HELPER@",
-            "scripts/codecs/darwin-arm64": "@DARWIN_CODEC@",
-            "scripts/codecs/linux-arm64": "@LINUX_CODEC@",
-        }.items():
-            check(sha(root / name) == pin, "Invalid release member: " + name)
-        return root
-    check(args.action != "recover", "Use the verified v5.0.2 Darwin release for recover")
-    bundled = Path(__file__).resolve().parent.parent / (PACKAGE + ".tar.gz")
-    pkg = args.release or (bundled if bundled.is_file() else tmp / "release.tgz")
-    if not args.release and not bundled.is_file():
-        run(
-            "curl",
-            "-fsSL",
-            "--proto",
-            "=https",
-            "--proto-redir",
-            "=https",
-            "-o",
-            pkg,
-            URL,
-        )
-    check(sha(pkg) == PACKAGE_SHA, "Unexpected release SHA-256")
-    # Only extract the independently pinned release. Never run backup contents.
-    with tarfile.open(pkg, "r:gz") as tf:
-        tf.extractall(tmp / "tools", filter="data")
-    return tmp / "tools" / PACKAGE
+    check(re.fullmatch(HEX, "@ALICE@"), "Use the verified Darwin release package")
+    for name, pin in {
+        "alice": "@ALICE@", "bob": "@BOB@", "scripts/vault.sh": "@HELPER@",
+        "scripts/codecs/darwin-arm64": "@DARWIN_CODEC@",
+        "scripts/codecs/linux-arm64": "@LINUX_CODEC@",
+    }.items():
+        check(sha(root / name) == pin, "Invalid release member: " + name)
+    return root
 
 
 def allowed(name):
-    return name in FIXED | {PREVIOUS, "SHA256SUMS"} or BOB.fullmatch(name)
+    return name in FIXED | PREVIOUS | {"SHA256SUMS"} or BOB.fullmatch(name)
 
 
 def unpack(outer, tmp):
@@ -142,7 +116,7 @@ def unpack(outer, tmp):
     seen.remove("SHA256SUMS")
     bob = [n for n in seen if BOB.fullmatch(n)]
     check(
-        len(bob) == 1 and seen - {bob[0]} in [FIXED, FIXED | {PREVIOUS}],
+        len(bob) == 1 and seen - {bob[0]} - PREVIOUS == FIXED and len(seen & PREVIOUS) <= 1,
         "Incomplete backup set",
     )
     hashes = {}
@@ -199,20 +173,21 @@ def validate(tmp, tools, args):
     with (tmp / "set.tar").open("xb") as f:
         age(outer, identity, f)
     bob, hashes = unpack(tmp / "set.tar", tmp)
-    helper = helper_path(tools)
+    helper = tools / "scripts/vault.sh"
     for kind, n, key in [
         ("bob", bob, identity),
         ("operator", OP, identity),
         ("offline", OFF, ca_id),
     ]:
         run(helper, "verify", kind, tmp / n, "--sha256", hashes[n], "-i", key)
-    for n in hashes.keys() - {bob, OP, OFF}:
+    for n in hashes.keys() - {bob, OP, OFF, "bob-image.tar.age", "deployment.tar.age"}:
         age(tmp / n, identity, sp.DEVNULL)
     global IMAGE
     record = snapshot(tmp / "deployment.tar.age", identity, ["deployment"])["deployment"]
     container, image, fp, rev = record.decode("ascii").split()
-    check(re.fullmatch(r"sha256:" + HEX, image) and image in (IMAGE, "@IMAGE@"),
+    check(re.fullmatch(r"sha256:" + HEX, image) and image in TRUSTED,
           "Untrusted deployment image")
+    check_image(tmp / bob, image)
     IMAGE = image
     state = snapshot(tmp / bob, identity, ["ca.crt", "policy.json", "server.crt"])
     operator = snapshot(tmp / OP, identity, ["ca.crt", "client.crt", "profile.json"])
@@ -255,42 +230,47 @@ def validate(tmp, tools, args):
     return policy, state["ca.crt"], tmp / bob
 
 
+def check_image(archive, expected, *, load=False):
+    with tempfile.TemporaryFile(dir=archive.parent) as image:
+        age(
+            archive.parent / "bob-image.tar.age",
+            os.environ["ANB_AGE_IDENTITY"],
+            image,
+        )
+        image.seek(0)
+        with tarfile.open(fileobj=image, mode="r:") as tf:
+            members = tf.getmembers()
+            check(
+                len({m.name for m in members}) == len(members),
+                "Duplicate image members",
+            )
+            check(
+                all(
+                    (m.isfile() or m.isdir())
+                    and not m.name.startswith("/")
+                    and ".." not in Path(m.name).parts
+                    for m in members
+                ),
+                "Unsafe image members",
+            )
+            manifest = json.load(tf.extractfile("manifest.json"))
+            check(
+                len(manifest) == 1 and not manifest[0].get("RepoTags"),
+                "Expected one untagged Bob image",
+            )
+            config = tf.extractfile(manifest[0]["Config"]).read()
+            check("sha256:" + digest(config) == expected, "Unexpected archived image")
+        if load:
+            image.seek(0)
+            run("docker", "image", "load", stdin=image)
+
+
 def restore_volume(tools, archive):
     if sp.run(
         ["docker", "image", "inspect", IMAGE], stdout=sp.DEVNULL, stderr=sp.DEVNULL
     ).returncode:
         # A docker save by immutable ID is untagged. Never import arbitrary tags.
-        with tempfile.TemporaryFile(dir=archive.parent) as image:
-            age(
-                archive.parent / "bob-image.tar.age",
-                os.environ["ANB_AGE_IDENTITY"],
-                image,
-            )
-            image.seek(0)
-            with tarfile.open(fileobj=image, mode="r:") as tf:
-                members = tf.getmembers()
-                check(
-                    len({m.name for m in members}) == len(members),
-                    "Duplicate image members",
-                )
-                check(
-                    all(
-                        (m.isfile() or m.isdir())
-                        and not m.name.startswith("/")
-                        and ".." not in Path(m.name).parts
-                        for m in members
-                    ),
-                    "Unsafe image members",
-                )
-                manifest = json.load(tf.extractfile("manifest.json"))
-                check(
-                    len(manifest) == 1 and not manifest[0].get("RepoTags"),
-                    "Expected one untagged Bob image",
-                )
-                config = tf.extractfile(manifest[0]["Config"]).read()
-                check("sha256:" + digest(config) == IMAGE, "Unexpected archived image")
-            image.seek(0)
-            run("docker", "image", "load", stdin=image)
+        check_image(archive, IMAGE, load=True)
     check(
         output(
             "docker",
@@ -307,7 +287,7 @@ def restore_volume(tools, archive):
         os.environ, ANB_V4_BACKUP_IMAGE=IMAGE, ANB_V4_DOCKER=shutil.which("docker")
     )
     result = run(
-        helper_path(tools),
+        tools / "scripts/vault.sh",
         "restore",
         "bob",
         archive,
@@ -336,7 +316,12 @@ def restore_volume(tools, archive):
 def rotate(p, fp, spki, approval):
     check(list(p["identities"]) == ["operator"], "Expected one operator")
     old = p["identities"]["operator"]
-    retired = set(p["revoked"]) | {old["sha256"], old["spki_sha256"]}
+    revoked = p.get("revoked")
+    if revoked is None:
+        revoked = []
+    check(isinstance(revoked, list) and all(isinstance(v, str) and re.fullmatch(HEX, v) for v in revoked),
+          "Invalid revocation history")
+    retired = set(revoked) | {old["sha256"], old["spki_sha256"]}
     check(
         all(re.fullmatch(HEX, x) and x not in retired for x in (fp, spki))
         and re.fullmatch("04[0-9a-f]{128}", approval)
@@ -409,7 +394,7 @@ def install(tools, tmp, ca):
         )
     for doc in (tools / "docs").glob("*.md"):
         put(BASE / "release/docs" / doc.name, doc.read_bytes())
-    cand = tools / "scripts/candidates"
+    cand = tools / "scripts"
     for name in ["install.sh", "deployment.sh"]:
         put(BASE / "scripts" / name, (cand / name).read_bytes(), "755")
     installer = BASE / "scripts/install.sh"
@@ -691,7 +676,7 @@ def activate(vol, new, checkpoint):
     run(a, "--profile", "prod", "doctor")
     here = Path(__file__).resolve().parent
     run(here / "anb-start.command", "--check")
-    run(here / "anb-backup-all.sh", "--check")
+    print("Configure recipients and run scripts/vault.sh backup-all --check before the first new backup.")
     print(
         "Recovery verified. Record the new checkpoint and operator fingerprint independently:",
         checkpoint,
@@ -702,7 +687,7 @@ def activate(vol, new, checkpoint):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(
-        description="AnB 5.0.2 disaster recovery. Only recover installs a new production instance."
+        description="AnB Wire 401 disaster recovery. Only recover installs a new production instance."
     )
     parser.add_argument(
         "action",
@@ -713,9 +698,6 @@ def main():
     parser.add_argument("--remote", default=REMOTE)
     parser.add_argument(
         "--file", type=Path, help="Local encrypted backup instead of rclone"
-    )
-    parser.add_argument(
-        "--release", type=Path, help="Verified macOS arm64 v5.0.1 release tar.gz"
     )
     parser.add_argument("--sha256", help="Independent outer archive digest")
     parser.add_argument(
@@ -762,7 +744,7 @@ def main():
             )
     with tempfile.TemporaryDirectory(prefix="anb-dr-", dir="/private/tmp") as folder:
         tmp = Path(folder)
-        tools = release(args, tmp)
+        tools = release()
         policy, ca, archive = validate(tmp, tools, args)
         if args.action == "verify":
             return

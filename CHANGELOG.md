@@ -1,5 +1,11 @@
 # Changelog
 
+## v5.0.3 — Maintenance and cold recovery
+
+The recovery tool accepts missing or null revocation lists and preserves valid history. It verifies the archived image even when Docker has a cached copy. CI exercises a cold restore, offline rotation and isolated startup. Full backups capture the latest stopped predecessor log and can read earlier archive layouts.
+
+Use [upgrade and rollback](docs/upgrade.md) for the standard v5.0.2 deployment. The installer moved to scripts/install.sh. Use scripts/vault.sh for backups. Retired v3 scripts remain available through historical Git tags. Signer 1.0.1, IPC 1, Wire 401 and Vault formats are unchanged.
+
 ## v5.0.2 — Encrypted backup sets and disaster recovery
 
 The macOS arm64 archive doubles as a recovery kit. It includes full-set backup with remote read-back, ten-generation retention, offline verification, quarantine restore and administrator-guided enrollment on a new Mac. See [disaster recovery](docs/disaster-recovery.md).

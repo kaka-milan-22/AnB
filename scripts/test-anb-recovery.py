@@ -1,11 +1,13 @@
-"""Disposable end-to-end restore. Supply the source checkout and pinned v5.0.1 fixture release."""
+"""Disposable cold restore using only a uniquely labelled synthetic Bob image."""
 
 import hashlib, os, sys, json, subprocess as sp, tempfile, tarfile, re
+import runpy, secrets, platform, atexit
 from pathlib import Path
+from types import SimpleNamespace
 
-repo = Path(sys.argv[1]).resolve()
-pkg = Path(sys.argv[2]).resolve()
-cmd = Path(__file__).resolve().with_name("anb-restore.command")
+repo = Path(__file__).resolve().parents[1]
+tools = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else repo
+dr = runpy.run_path(str(tools / "scripts/anb_restore.py"))
 fixture = r"""package main
 import("testing";"os";"path/filepath";"encoding/pem";"crypto/x509";"crypto/ecdsa";"crypto/elliptic";"crypto/rand";"fmt";"github.com/kaka-milan-22/AnB/v5/internal/access")
 func TestDisasterFixture(t *testing.T){
@@ -34,7 +36,7 @@ def sha(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="anb-dr-fixture-") as td:
+with tempfile.TemporaryDirectory(prefix="anb-dr-fixture-") as td:
     d = Path(td)
     env = {k: v for k, v in os.environ.items() if not k.startswith("ANB_")}
     env.update(
@@ -42,8 +44,14 @@ with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="anb-dr-fixture-") a
         ANB_AGE_IDENTITY=str(d / "primary"),
         ANB_OFFLINE_AGE_IDENTITY=str(d / "other"),
         RCLONE_CONFIG=str(d / "empty.conf"),
-        DOCKER_HOST="unix://" + str(Path.home() / ".orbstack/run/docker.sock"),
+        DOCKER_CONFIG=td,
     )
+    if platform.machine() not in ("arm64", "aarch64"):
+        raise SystemExit("Run on a native arm64 Docker host")
+    if platform.system() == "Darwin":
+        env["DOCKER_HOST"] = "unix://" + str(Path.home() / ".orbstack/run/docker.sock")
+    os.environ.clear()
+    os.environ.update(env)
     (d / "empty.conf").touch()
     (d / "fixture.go").write_text(fixture)
     src = repo / "scripts/backup/main_test.go"
@@ -85,7 +93,34 @@ with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="anb-dr-fixture-") a
     (d / "offline").mkdir()
     (d / "dummy").write_text("fixture")
     fp = json.loads((d / "test-policy").read_bytes())["identities"]["operator"]["sha256"]
-    (d / "deployment").write_text("0" * 64 + " sha256:344f9afa22903f6d8ca1547f51655ec3e3c664cb07c4e018c2b103f296843b3b " + fp + " 7\n")
+    ctx = d / "build"
+    ctx.mkdir()
+    (ctx / "tmp").mkdir()
+    run("go", "build", "-o", ctx / "bob", "./cmd/bob", cwd=repo,
+        env=dict(env, CGO_ENABLED="0", GOOS="linux", GOARCH="arm64"))
+    (ctx / "bob").chmod(0o755)
+    if tools == repo:
+        run("go", "build", "-o", d / "bob", "./cmd/bob", cwd=repo)
+    label = secrets.token_hex(16)
+    with tarfile.open(d / "rootfs.tar", "w") as rootfs:
+        rootfs.add(ctx / "bob", arcname="bob")
+        rootfs.add(ctx / "tmp", arcname="tmp")
+    image = sp.check_output([
+        "docker", "import", "--change", "LABEL dr.fixture=" + label,
+        "--change", "USER 65532:65532", "--change", 'ENTRYPOINT ["/bob"]',
+        "--change", 'CMD ["serve","--dir","/state","--addr",":8443"]',
+        d / "rootfs.tar"], text=True).strip()
+    assert re.fullmatch("sha256:[0-9a-f]{64}", image)
+    def remove_fixture():
+        info = sp.run(["docker", "image", "inspect", image], stdout=sp.PIPE, stderr=sp.DEVNULL)
+        if info.returncode == 0:
+            assert json.loads(info.stdout)[0]["Config"]["Labels"]["dr.fixture"] == label
+            run("docker", "image", "rm", image)
+    atexit.register(remove_fixture)
+    run("docker", "image", "save", "-o", d / "image.tar", image)
+    remove_fixture()
+    assert sp.run(["docker","image","inspect",image], capture_output=True).returncode
+    (d / "deployment").write_text("0" * 64 + " " + image + " " + fp + " 7\n")
     with tarfile.open(d / "deploy.tar", "w") as t:
         t.add(d / "deployment", arcname="deployment")
     names = [
@@ -97,7 +132,7 @@ with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="anb-dr-fixture-") a
         "bob-image.tar.age",
     ]
     for name, src in zip(
-        names, ["bob.tar", "operator.tar", "offline.tar", "dummy", "deploy.tar", "dummy"]
+        names, ["bob.tar", "operator.tar", "offline.tar", "dummy", "deploy.tar", "image.tar"]
     ):
         seal(d / src, d / name, b if src == "offline.tar" else a)
     (d / "SHA256SUMS").write_text("".join(sha(d / n) + "  " + n + "\n" for n in names))
@@ -111,24 +146,27 @@ with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="anb-dr-fixture-") a
         d / "remote" / ("anb-401-full-rev7-20260101T000000Z-12345678-" + h + ".tar.age")
     )
     (d / "full").rename(archive)
-    args = [
-        "--release",
-        pkg,
-        "--remote",
-        d / "remote",
-        "--sha256",
-        h,
-        "--checkpoint",
-        (d / "checkpoint").read_text(),
-    ]
-    for extra in [["--checkpoint", "0" * 64], ["--sha256", "0" * 64]]:
-        assert sp.run([cmd, "verify", *args, *extra], env=env).returncode
-    assert sp.run(
-        [cmd, "verify", *args, "--file", archive, "--sha256", "f" * 64], env=env
-    ).returncode
-    run(cmd, "verify", *args, env=env)
-    result = run(cmd, "restore", *args, env=env, stdout=sp.PIPE, text=True).stdout
-    vol = re.search(r"stopped\): ([0-9a-f]{64})", result)[1]
+    args = dict(file=archive, sha256=h, checkpoint=(d / "checkpoint").read_text())
+    dr["TRUSTED"].add(image)  # In-memory test fixture only.
+    for field in ("sha256", "checkpoint"):
+        with tempfile.TemporaryDirectory(dir=d) as tmp:
+            try:
+                dr["validate"](Path(tmp), tools, SimpleNamespace(**(args | {field: "0"*64})))
+            except ValueError as e:
+                assert "mismatch" in str(e)
+            else:
+                raise AssertionError(field)
+    out = d / "restore"
+    out.mkdir()
+    policy, ca, archive = dr["validate"](out, tools, SimpleNamespace(**args))
+    assert sp.run(["docker","image","inspect",image], capture_output=True).returncode
+    try:
+        dr["check_image"](archive, "sha256:" + "0"*64)
+    except ValueError as e:
+        assert "Unexpected archived image" in str(e)
+    else:
+        raise AssertionError("accepted wrong image")
+    vol = dr["restore_volume"](tools, archive)
     assert (
         sp.check_output(
             [
@@ -144,13 +182,13 @@ with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="anb-dr-fixture-") a
         == b"quarantine"
     )
     try:
-        print(result)
+        print("PASS: loaded verified Bob image from cold archive")
         assert not sp.check_output(
             ["docker", "ps", "-aq", "--filter", "volume=" + vol], env=env
         ).strip()
         import runpy, pty, select, time
 
-        dr = runpy.run_path(str(cmd.with_name("anb_restore.py")))
+
         policy = json.loads((d / "test-policy").read_bytes())
         new = dr["rotate"](policy, "1" * 64, "2" * 64, (d / "point").read_bytes().hex())
         assert (
@@ -158,8 +196,7 @@ with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="anb-dr-fixture-") a
             and len(new["revoked"]) == 2
             and new["executors"] == policy["executors"]
         )
-        with tarfile.open(pkg, "r:gz") as tf:
-            tf.extractall(d / "release", filter="data")
+
 
         # Synthetic fixture only. No production profile, CA, signer, or approval.
         def interactive(cid, policy_step):
@@ -219,8 +256,8 @@ with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="anb-dr-fixture-") a
             return original(*a, **kw)
 
         dr["apply_policy"].__globals__.update(run=runner, confirm=lambda *a: None)
-        os.environ.update(DOCKER_HOST=env["DOCKER_HOST"])
-        dr["apply_policy"](d / "release" / dr["PACKAGE"], vol, new, d)
+
+        dr["apply_policy"](d if tools == repo else tools, vol, new, d)
         cid = sp.check_output(
             [
                 "docker",
@@ -233,7 +270,7 @@ with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="anb-dr-fixture-") a
                 "ALL",
                 "-v",
                 vol + ":/state",
-                dr["IMAGE"],
+                image,
             ],
             env=env,
             text=True,
@@ -245,3 +282,5 @@ with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="anb-dr-fixture-") a
         print("PASS: fixture rotation, persisted checkpoint and isolated Bob SERVING")
     finally:
         run("docker", "volume", "rm", vol, env=env)
+        remove_fixture()
+        atexit.unregister(remove_fixture)

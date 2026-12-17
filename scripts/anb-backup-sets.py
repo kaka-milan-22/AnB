@@ -12,7 +12,7 @@ NAME = re.compile(r'rev[1-9][0-9]*-[0-9]{8}T[0-9]{6}Z-[a-zA-Z0-9]{8}')
 BOB = re.compile(r'anb-401-bob-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}\.tar\.age')
 FIXED = {'anb-401-operator.tar.age', 'offline/anb-401-offline.tar.age',
          'deployment.tar.age', 'bob-image.tar.age', 'anb-bob-prod.log.age'}
-OLD = 'anb-bob-prod-previous-500.log.age'
+OLD = 'anb-bob-previous.log.age'
 REMOTE = re.compile(r'anb-401-full-(' + NAME.pattern + r')-([a-f0-9]{64})\.tar\.age')
 
 def require(ok, reason):
