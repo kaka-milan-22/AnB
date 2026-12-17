@@ -17,7 +17,7 @@ func TestRetention(t *testing.T) {
 		t.Skip("set ANB_TEST_V4_CLI=1")
 	}
 	root := t.TempDir()
-	cli, e := filepath.Abs("../anb-vault-v4.sh")
+	cli, e := filepath.Abs("../vault.sh")
 	must(t, e)
 	rclone, e := exec.LookPath("rclone")
 	must(t, e)

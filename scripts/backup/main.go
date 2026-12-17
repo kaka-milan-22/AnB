@@ -1,4 +1,4 @@
-// Internal codec for anb-vault-v4.sh. No network, shell, or general tar extraction.
+// Internal codec for vault.sh. No network, shell, or general tar extraction.
 package main
 
 import (

@@ -1,5 +1,11 @@
 # Changelog
 
+## v5.0.2 — Encrypted backup sets and disaster recovery
+
+The macOS arm64 archive doubles as a recovery kit. It includes full-set backup with remote read-back, ten-generation retention, offline verification, quarantine restore and administrator-guided enrollment on a new Mac. See [disaster recovery](docs/disaster-recovery.md).
+
+The release reuses the exact v5.0.1 signer 1.0.1. Keep the enrolled signer in place. IPC 1, Wire 401, Policy and Vault formats are unchanged. Operations guides now live under docs/ and scripts/vault.sh is the current entry point. The prior v4 script name forwards to it.
+
 ## v5.0.1 — English CLI diagnostics
 
 * Output change: `alice list` prints one key per line, including through pipes. Scripts parsing JSON must use `alice list --json`.
@@ -7,7 +13,7 @@
 * Bob returns the existing `KEY_NOT_FOUND` for authorized has and metadata lookups on a readable vault. A missing or invalid vault returns `VAULT_UNAVAILABLE`.
 * Signer 1.0.1 passes approved error codes to Alice and uses English confirmation text. Bob distinguishes a locked key store from an unreadable vault and invalid approval signatures from policy refusals. Wire 401, IPC v1 and the vault format are unchanged.
 * CLI-only upgrades preserve the enrolled signer. Full diagnostics require the new Bob and signer. Plan fresh enrollment, certificate issuance and policy rotation before changing an ad-hoc signer.
-* See [compatibility and rollback](docs/v4/cli-messages.md).
+* See [compatibility and rollback](docs/cli-messages.md).
 
 ## AnB v5.0.0 — One identity, independent hardware signer
 
@@ -89,8 +95,8 @@ File output uses atomic replacement at 0600. Named scopes replace list globs.
 The v3 ETH wallet, descriptions, completions, local rekey and backfill commands
 are absent from the v4 CLI. Old script workflows require manual review.
 
-See [migration and rollback](docs/v4/operations.md) and
-[hardware acceptance](docs/v4/acceptance.md). No production cutover is automatic.
+See [migration and rollback](docs/operations.md) and
+[hardware acceptance](docs/acceptance.md). No production cutover is automatic.
 
 ## v3.7.0 — Human-only plaintext exports
 

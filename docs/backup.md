@@ -1,8 +1,25 @@
 # AnB v5 在线热备份、离线备份与恢复
 
+## 完整备份到 Google Drive
+
+在核验过的 v5.0.2 Darwin Release 目录执行。此模式面向 OrbStack 的 anb-bob-prod、root 保护的 deployment、官方 signer 1.0.1、Policy revision 至少 4，以及受信的 v5.0.1 或 v5.0.2 arm64 Bob。备份期间暂停证书和 Policy 变更。
+
+```sh
+export ANB_BACKUP_REMOTE='gdrive:Backups'
+export ANB_AGE_IDENTITY=/Volumes/Recovery/age-identity.txt
+export ANB_AGE_RECIPIENT="$(age-keygen -y "$ANB_AGE_IDENTITY")"
+./scripts/vault.sh backup-all --check
+./scripts/vault.sh backup-all
+./scripts/anb-restore.command list
+```
+
+使用 age 1.4 的 PQ recipient。建议另设 ANB_OFFLINE_AGE_IDENTITY 和 ANB_OFFLINE_AGE_RECIPIENT 保护 CA。完整包包含 Bob、operator、离线 CA、部署材料、Image 和日志。上传到 remote 下的 AnB-401-full，回读匹配后保留 10 套，清除本次本地 staging。失败时检查残留密文和远端状态。记录外层 SHA-256 和 Policy checkpoint，照[灾备手册](disaster-recovery.md)运行 verify。普通 backup 子命令有独立的本地保留策略。
+
+## 单项归档
+
 分离版切换后使用 [候选运维脚本与部署清单](signer.md)。单体启动命令只适用于切换前。CLI 升级不改变备份格式或镜像 pin。单独保留 signer 二进制和校验记录，归档不得包含 Keychain item。
 
-在 AnB 仓库根目录运行 `scripts/anb-vault-v4.sh`。发布包已含 codec。源码运行需保留仓库、Go 工具链和依赖缓存，脚本按需编译 `scripts/v4backup`。当前项目使用 Go 1.27.5。依赖 Bash、age 1.4、shasum。可选上传需要 rclone 和已配置的 remote。Docker 操作还需要本机 Docker CLI 和本地 Linux 镜像。不要以管理员身份执行可被 Agent 修改的代码。先在受保护的目录中核对源码和二进制。
+在 AnB 仓库根目录运行 `scripts/vault.sh`。发布包已含 codec。源码运行需保留仓库、Go 工具链和依赖缓存，脚本按需编译 `scripts/backup`。当前项目使用 Go 1.27.5。依赖 Bash、age 1.4、shasum。可选上传需要 rclone 和已配置的 remote。Docker 操作还需要本机 Docker CLI 和本地 Linux 镜像。不要以管理员身份执行可被 Agent 修改的代码。先在受保护的目录中核对源码和二进制。
 
 ## 生产启动与检查
 
@@ -31,7 +48,7 @@ operator 归档不包含 Secure Enclave 私钥或 Keychain 中的 sealed state�
 在可信的 Docker 管理终端运行。保持 Bob 运行，无需输入 Bob Master Password。使用与该实例原有备份相同的本地和远端目录，以便统一保留最近 10 份。
 
 ```bash
-V4=./scripts/anb-vault-v4.sh
+V4=./scripts/vault.sh
 "$V4" backup bob --container anb-bob \
   -o "$HOME/anb-backups/v4/production" \
   --upload remote:archives/AnB-v4-production -k 10
@@ -46,7 +63,7 @@ Helper 只读挂载 Volume，检查 Bob 的独占目录锁，持有共享 policy
 使用 `--dir` 或 `--volume` 时先冻结写入及管理变更，手动停止相应服务。脚本不会停服、重启或修改现有 Policy。默认仅写入 ~/anb-backups/v4。仅在显式配置 ANB_BACKUP_REMOTE 或 --upload 时上传。本地可通过 -o 或 ANB_V4_BACKUP_DIR 指定独立受保护目录。不要把输出放进源目录。
 
 ```bash
-V4=./scripts/anb-vault-v4.sh
+V4=./scripts/vault.sh
 "$V4" --help
 "$V4" backup bob --volume "$BOB_VOLUME"
 "$V4" list
@@ -71,7 +88,7 @@ V4=./scripts/anb-vault-v4.sh
 "$V4" backup bob --volume "$BOB_VOLUME" -o "$HOME/anb-backups/v4/production" --upload remote:archives/production -k 10
 ```
 
-BOB_VOLUME 必须是已确认的 v4 服务 Volume 名。Docker 默认使用 docker，可设置 ANB_V4_DOCKER 为本机 CLI 包装器的绝对路径。仅使用可信本地 daemon，容器禁网，仍需信任 Docker 管理员。发布包只信任 scripts/trusted-images.txt 中列出的平台与镜像 ID。源码使用者须独立核验后设置 ANB_V4_BACKUP_IMAGE。
+BOB_VOLUME 必须是已确认的 Wire 401 服务 Volume 名。Docker 默认使用 docker，可设置 ANB_V4_DOCKER 为本机 CLI 包装器的绝对路径。仅使用可信本地 daemon，容器禁网，仍需信任 Docker 管理员。发布包只信任 scripts/trusted-images.txt 中列出的平台与镜像 ID。源码使用者须独立核验后设置 ANB_V4_BACKUP_IMAGE。
 
 本地目录模式仅在各自的可信操作环境执行。OFFLINE_RECIPIENT 应由独立保管人控制。
 
@@ -85,10 +102,10 @@ BOB_VOLUME 必须是已确认的 v4 服务 Volume 名。Docker 默认使用 dock
 
 ## 从 Google Drive 恢复到另一台 Mac 或 Linux
 
-需要可信的 v4 源码和工具链、匹配的 age 私钥、独立记录的 SHA-256，以及启动服务时使用的 Bob Master Password。age 私钥通过独立渠道提供。仅有 Google Drive 归档无法解密。下载到新目录，远端路径和文件名按实际备份选择。
+需要可信的 Wire 401 源码和工具链、匹配的 age 私钥、独立记录的 SHA-256，以及启动服务时使用的 Bob Master Password。age 私钥通过独立渠道提供。仅有 Google Drive 归档无法解密。下载到新目录，远端路径和文件名按实际备份选择。
 
 ```bash
-V4=./scripts/anb-vault-v4.sh
+V4=./scripts/vault.sh
 REMOTE=remote:archives
 rclone lsf --files-only --max-depth 1 -- "$REMOTE"
 # 设置 FILE 为所选归档的文件名，SHA256 为独立记录的完整摘要。
@@ -129,8 +146,8 @@ Docker 恢复先在主机验证，再次解密并传给禁网容器，硬件 ide
 ## 合成测试
 
 ```bash
-go test ./scripts/v4backup
-ANB_TEST_V4_CLI=1 go test -count=1 -race ./scripts/v4backup
+go test ./scripts/backup
+ANB_TEST_V4_CLI=1 go test -count=1 -race ./scripts/backup
 ```
 
 第二条命令使用 age-keygen、age-inspect 和 rclone。测试将 gdrive 映射到临时本地目录，禁用真实 rclone 配置，覆盖上传、保留、失败和回读。显式设置 ANB_V4_DOCKER 后还会创建独立测试 Volume、启动无网络的合成 Bob、验证 --volume 拒绝在线源、--container 完成热备、恢复文件逐字节一致、第二个 Bob 启动成功且源实例保持运行，最后回收测试容器与卷。无需真实身份或生产数据。

@@ -4,7 +4,7 @@ Use a trusted Linux daemon or an isolated Docker host. Access to the socket give
 
 ## Verify the image
 
-Use the index digest in the [release notes](https://github.com/kaka-milan-22/AnB/releases/tag/v5.0.1) after independent verification. Authenticate to GHCR separately if required by package visibility. Work from a verified, administrator-owned release directory.
+Use the index digest in the [release notes](https://github.com/kaka-milan-22/AnB/releases/tag/v5.0.2) after independent verification. Authenticate to GHCR separately if required by package visibility. Work from a verified, administrator-owned release directory.
 
 ```sh
 export ANB_IMAGE="ghcr.io/kaka-milan-22/anb-bob@${INDEX_DIGEST:?include sha256 prefix}"
@@ -37,7 +37,7 @@ docker compose -f deploy/compose.yaml config -q
 docker compose -f deploy/compose.yaml run --name anb-bob --service-ports bob
 ```
 
-Enter the Master Password only at the interactive console. Keep the terminal attached or detach using Docker's detach keys. Reattach for manual unlock on subsequent starts with `docker start -ai anb-bob` after a planned stop. Never store the password in the image, Compose, arguments or environment. Limit egress to the reviewed upstream. Back up with `./scripts/anb-vault-v4.sh backup bob --container anb-bob`. Rehearse upgrades against a restored volume first.
+Enter the Master Password only at the interactive console. Keep the terminal attached or detach using Docker's detach keys. Reattach for manual unlock on subsequent starts with `docker start -ai anb-bob` after a planned stop. Never store the password in the image, Compose, arguments or environment. Limit egress to the reviewed upstream. Back up with `./scripts/vault.sh backup bob --container anb-bob`. Rehearse upgrades against a restored volume first.
 
 ## Local image build
 

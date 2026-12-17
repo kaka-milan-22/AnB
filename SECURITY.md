@@ -18,7 +18,7 @@ Bob 必须在受保护的服务账户或独立主机上运行。管理员控制�
 
 即使直接调用 signer 也只能提交白名单中的业务请求。IPC 没有签名、解密、密钥导出、指定 TLS 对端或自定义确认文案接口。只有独立的 enrollment 流程允许提供新 CA 和地址，生成待核验的新材料，不能修改受保护 Profile。攻击者可抢占请求、消耗资源、伪造 CLI 输出或诱导审批。可信判断依赖 signer 自行加载的安装材料、原生窗口与 Bob 验证。CLI 接触用户主动输入的新值、文件及导入数据，需要保护其完整性。签名者无法保护用户主动交给不可信 CLI 的输入。
 
-CLI 及 signer 复查固定路径、父目录、ACL、root 所有权、签名标识、Hardened Runtime 和独立 SHA-256 pin。禁止信任来自普通用户目录的安装脚本或清单。客户端退出会终止 signer，已提交的写入不能撤销。详见 [IPC 与升级边界](docs/v4/signer.md)。
+CLI 及 signer 复查固定路径、父目录、ACL、root 所有权、签名标识、Hardened Runtime 和独立 SHA-256 pin。禁止信任来自普通用户目录的安装脚本或清单。客户端退出会终止 signer，已提交的写入不能撤销。详见 [IPC 与升级边界](docs/signer.md)。
 
 ### 本地 ACL 构建的安全边界
 
@@ -30,4 +30,4 @@ isolated_console 是 Administrator 对部署环境的声明，Bob 无法远程�
 
 ## Terminal reveal
 
-TTY 检查限制管道、重定向和输出目标切换。任何同 UID 进程均可创建和读取 PTY。Touch ID 证明用户参与认证，不能证明调用者是 Human。只批准本人刚发起且已核对 Key、Environment、Destination 的请求。Agent-controlled PTY、scrollback、Terminal Recording、Screen Sharing 和截屏均可能保存已显示的值。签名覆盖输出方式，无法证明终端由谁控制。详见 [terminal reveal](docs/v4/terminal-reveal.md)。
+TTY 检查限制管道、重定向和输出目标切换。任何同 UID 进程均可创建和读取 PTY。Touch ID 证明用户参与认证，不能证明调用者是 Human。只批准本人刚发起且已核对 Key、Environment、Destination 的请求。Agent-controlled PTY、scrollback、Terminal Recording、Screen Sharing 和截屏均可能保存已显示的值。签名覆盖输出方式，无法证明终端由谁控制。详见 [terminal reveal](docs/terminal-reveal.md)。

@@ -136,7 +136,7 @@ func TestCLI(t *testing.T) {
 		t.Skip("set ANB_TEST_V4_CLI=1")
 	}
 	dir := t.TempDir()
-	script, e := filepath.Abs("../anb-vault-v4.sh")
+	script, e := filepath.Abs("../vault.sh")
 	if external := os.Getenv("ANB_TEST_PACKAGED_SCRIPT"); external != "" {
 		script = external
 	}

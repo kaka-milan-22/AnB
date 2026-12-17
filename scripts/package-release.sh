@@ -4,6 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 dest=${1:?output directory outside checkout}
 pins=${2:?verified registry pins file}
+prior=${3:?verified v5.0.1 Darwin archive}
+hash(){ shasum -a 256 < "$1" | awk '{print $1}'; }
+[[ $(hash "$prior") == a62849ea0bb5ff2e4c8c7968f61592962cd003b7f336a44eab691497b5a5794f ]]
+# Registry evidence lists config, manifest, then index per platform.
+image=$(awk '$1=="linux/arm64"{print $2;exit}' "$pins")
+[[ $image =~ ^sha256:[a-f0-9]{64}$ ]]
 tag=$(git describe --exact-match HEAD)
 [[ $tag =~ ^v5\.[0-9]+\.[0-9]+$ && -z $(git status --porcelain) ]]
 [[ $(go env GOHOSTOS)/$(go env GOHOSTARCH) == darwin/arm64 ]]
@@ -19,25 +25,39 @@ unset GOOS GOARCH
 export COPYFILE_DISABLE=1
 mkdir "$tmp/codecs"
 for target in darwin-arm64 linux-arm64 linux-amd64; do
-  CGO_ENABLED=0 GOOS=${target%-*} GOARCH=${target#*-} go build -trimpath -o "$tmp/codecs/$target" ./scripts/v4backup
+  CGO_ENABLED=0 GOOS=${target%-*} GOARCH=${target#*-} go build -trimpath -o "$tmp/codecs/$target" ./scripts/backup
 done
 for target in darwin-arm64 linux-arm64 linux-amd64; do
   base="AnB-$tag-$target"
   pkg="$tmp/$base"
   mkdir -p "$pkg/scripts/codecs" "$pkg/docs"
   cp README.md SECURITY.md CHANGELOG.md LICENSE go.mod "$pkg/"
-  cp -R docs/v4 docs/Architecture.html "$pkg/docs/"
+  cp docs/*.md docs/Architecture.html "$pkg/docs/"
   cp -R deploy skills "$pkg/"
-  cp scripts/anb-vault-v4.sh "$pkg/scripts/"
+  cp scripts/vault.sh scripts/anb-vault-v4.sh "$pkg/scripts/"
   cat "$pins" scripts/trusted-images.txt > "$pkg/scripts/trusted-images.txt"
   cp "$tmp"/codecs/linux-* "$pkg/scripts/codecs/"
   if [[ $target == darwin-arm64 ]]; then
     cp "$tmp/codecs/$target" "$pkg/scripts/codecs/"
     CGO_ENABLED=0 go build -trimpath -o "$pkg/alice" ./cmd/alice
-    CGO_ENABLED=1 scripts/cryptokit.sh signer-build "$pkg/alice-signer"
+    tar -xOf "$prior" AnB-v5.0.1-darwin-arm64/alice-signer > "$pkg/alice-signer"
+    chmod 755 "$pkg/alice-signer"
+    [[ $(hash "$pkg/alice-signer") == 02f8320f29cfecdc0395933bf9e9de52d5fa9c357ba623b9abfb963a810d96f3 ]]
+    codesign --verify --strict "$pkg/alice-signer"
     "$pkg/alice-signer" version | grep -F "1.0.1 IPC 1 wire 401"
     cp -R scripts/candidates "$pkg/scripts/"
     go build -trimpath -o "$pkg/bob" ./cmd/bob
+    cp scripts/{anb-start.command,anb-restore.command,anb-backup-sets.py} "$pkg/scripts/"
+    for file in anb-backup-all.sh anb_restore.py; do
+      sed -e "s/@ALICE@/$(hash "$pkg/alice")/g" -e "s/@BOB@/$(hash "$pkg/bob")/g" \
+          -e "s/@DARWIN_CODEC@/$(hash "$tmp/codecs/darwin-arm64")/g" \
+          -e "s/@LINUX_CODEC@/$(hash "$tmp/codecs/linux-arm64")/g" \
+          -e "s/@HELPER@/$(hash "$pkg/scripts/vault.sh")/g" -e "s/@IMAGE@/$image/g" \
+          "scripts/$file" > "$pkg/scripts/$file"
+    done
+    chmod 755 "$pkg/scripts/anb-backup-all.sh"
+    bash -n "$pkg/scripts/anb-backup-all.sh"
+    "$pkg/scripts/anb-restore.command" --help >/dev/null
     for binary in "$pkg/alice" "$pkg/bob" "$pkg/scripts/codecs/darwin-arm64"; do
       codesign --verify --strict "$binary"
       "$binary" version | grep -F " $tag (commit $(git rev-parse --short=12 HEAD),"

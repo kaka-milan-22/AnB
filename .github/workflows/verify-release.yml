@@ -13,7 +13,7 @@ permissions:
   packages: read
 jobs:
   restore:
-    if: github.ref == 'refs/tags/v5.0.1'
+    if: github.ref == 'refs/tags/v5.0.2'
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
@@ -42,21 +42,21 @@ jobs:
           rev=$(git rev-parse --short=12 HEAD)
           root=$PWD
           cd "$RUNNER_TEMP"
-          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v5.0.1/SHA256SUMS" -o SHA256SUMS
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v5.0.2/SHA256SUMS" -o SHA256SUMS
           echo "$CHECKSUM  SHA256SUMS" | sha256sum -c -
-          pkg=AnB-v5.0.1-linux-$(go env GOARCH)
-          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v5.0.1/$pkg.tar.gz" -o "$pkg.tar.gz"
+          pkg=AnB-v5.0.2-linux-$(go env GOARCH)
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v5.0.2/$pkg.tar.gz" -o "$pkg.tar.gz"
           grep -F "  $pkg.tar.gz" SHA256SUMS | sha256sum -c -
           tar -xzf "$pkg.tar.gz"
           cd "$pkg"
           for b in ./alice ./bob ./scripts/codecs/linux-$(go env GOARCH); do
-            "$b" version | grep -F " v5.0.1 (commit $rev,"
+            "$b" version | grep -F " v5.0.2 (commit $rev,"
           done
           ./bob policy-check deploy/deny.json
           cid=$(docker create "$ref")
           docker cp "$cid:/bob" ../registry-bob
           docker rm "$cid"
           cmp ./bob ../registry-bob
-          export ANB_TEST_PACKAGED_SCRIPT=$PWD/scripts/anb-vault-v4.sh
+          export ANB_TEST_PACKAGED_SCRIPT=$PWD/scripts/vault.sh
           cd "$root"
           ANB_TEST_DEFAULT_PINS=1 scripts/check-image.sh "$ref"

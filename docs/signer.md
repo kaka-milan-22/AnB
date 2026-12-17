@@ -27,7 +27,7 @@ signer 自行填入 Wire 401 和 Interactive Terminal。IPC 与 Wire 独立演�
 | read、redact、scan | 隔离控制台和审批，signer 直接向复查过的前台终端写入处理结果 |
 | enrollment | 独立交互入口生成新 Dual Key 和待审核 CSR，不能通过业务 IPC 操作。证书、Policy 和吊销由离线 Administrator 处理 |
 
-标准流由调用方提供。PTY、录屏、scrollback 和同 UID 进程仍可能保留已授权的输出。仅批准自己刚发起的操作。隔离控制台必须真正控制文件系统、进程、工作目录和可执行文件，路径复核不能防御已失陷的 OS。CLI 可见用户提交的新值，避免把 Secret 写入命令行。参阅 [Threat Model](../../SECURITY.md) 与 [终端边界](terminal-reveal.md)。
+标准流由调用方提供。PTY、录屏、scrollback 和同 UID 进程仍可能保留已授权的输出。仅批准自己刚发起的操作。隔离控制台必须真正控制文件系统、进程、工作目录和可执行文件，路径复核不能防御已失陷的 OS。CLI 可见用户提交的新值，避免把 Secret 写入命令行。参阅 [Threat Model](../SECURITY.md) 与 [终端边界](terminal-reveal.md)。
 
 ## 构建和安装候选
 
@@ -57,7 +57,7 @@ sudo "$INSTALL" cli "$CLI" "$CLI_SHA256"
 2. 在隔离环境验证 Bob 支持 Terminal Reveal，再切换至核验过的镜像。保持原 Volume、端口、UID、安全选项与唯一 writer，不迁移或重建 Vault。验证旧客户端查询。此次 signer 拆分不要求进一步变更 Bob。
 3. 安装固定 signer 和 CLI，使用 [Enrollment](cryptokit.md) 的独立 staging 名称如 prod-next 和 operator CN，核对可信原生窗口中的 CA、Bob 地址、TLS SPKI、Approval 公钥与 sealed pin。由离线 Administrator 签发新证书。不要复用或修改旧 Keychain item。
 4. 在维护窗口通过更高 revision 的 policy-apply 替换唯一 operator。当前 revision 2 时新 revision 至少为 3。保留历史吊销项，并在这一次变更中吊销原叶证书。401 不允许新旧 operator 同时注册，也不允许替换后再补吊销。保持 Executor、配额、隔离规则不变。安装核验后的公开 Profile 到 prod，核对证书与 Policy。
-5. 将候选 deployment.sh 作为受保护的 /Library/AnB/scripts/deployment.sh 安装，目录及文件 root 所有，禁止用户写、Symlink 和额外 ACL。/Library/AnB/deployment 是 root 保护的单行文本，空格分隔完整容器 ID、sha256:镜像ID、operator 叶证书 SHA-256、最低 revision。用实际核验值，不要沿用旧证书或容器 ID。候选 anb-start.command 仍核对原 Volume、创建时间、端口、TTY、身份与配额。使用 --check 先验证。候选 backup.sh 放在对应受保护源码树 scripts/candidates 下，复用上级 anb-vault-v4.sh 和同一镜像 pin。保留 Go module 及 scripts/v4backup，先在隔离环境验证恢复。
+5. 将候选 deployment.sh 作为受保护的 /Library/AnB/scripts/deployment.sh 安装，目录及文件 root 所有，禁止用户写、Symlink 和额外 ACL。/Library/AnB/deployment 是 root 保护的单行文本，空格分隔完整容器 ID、sha256:镜像ID、operator 叶证书 SHA-256、最低 revision。用实际核验值，不要沿用旧证书或容器 ID。候选 anb-start.command 仍核对原 Volume、创建时间、端口、TTY、身份与配额。使用 --check 先验证。候选 backup.sh 放在对应受保护源码树 scripts/candidates 下，复用上级 vault.sh 和同一镜像 pin。保留 Go module 及 scripts/backup，先在隔离环境验证恢复。
 6. 验证 doctor、policy check、Metadata、已授权测试 Key、旧证书拒绝、审计和 Vault 完整性再开放写入。单独切换用户入口，不自动改写任何调用工具的权限或配置。
 
 ## 三种升级和回退
