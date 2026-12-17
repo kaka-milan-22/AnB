@@ -6,7 +6,7 @@ env:
   IMAGE: ghcr.io/kaka-milan-22/anb-bob
 jobs:
   native:
-    if: github.ref == 'refs/tags/v5.0.1'
+    if: github.ref == 'refs/heads/release/v5.0.1-registry'
     strategy:
       fail-fast: false
       matrix:
@@ -22,6 +22,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+          ref: refs/tags/v5.0.1
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version-file: go.mod
@@ -32,6 +33,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git describe --exact-match HEAD)" = v5.0.1
+          test "$(git rev-parse HEAD)" = f871ad3f36663a69f54aae6a9753a714f1daa8e7
+          test "$(git rev-parse origin/main)" = "$(git rev-parse HEAD)"
+          test "$(git rev-parse refs/tags/v5.0.1)" = d48a9958c62e4675c6f94defb6b64050dd837733
           git merge-base --is-ancestor HEAD origin/main
           test "$(go env GOARCH)" = "$ARCH"
           go mod verify
@@ -119,6 +123,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          ref: refs/tags/v5.0.1
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version-file: go.mod
