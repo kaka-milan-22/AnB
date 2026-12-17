@@ -13,13 +13,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/access"
-	"github.com/kaka-milan-22/AnB/v4/internal/aclrules"
-	"github.com/kaka-milan-22/AnB/v4/internal/ca"
-	"github.com/kaka-milan-22/AnB/v4/internal/crypto"
-	"github.com/kaka-milan-22/AnB/v4/internal/keystore"
-	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v4/internal/term"
+	"github.com/kaka-milan-22/AnB/v5/internal/access"
+
+	"github.com/kaka-milan-22/AnB/v5/internal/ca"
+	"github.com/kaka-milan-22/AnB/v5/internal/crypto"
+	"github.com/kaka-milan-22/AnB/v5/internal/keystore"
+	"github.com/kaka-milan-22/AnB/v5/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v5/internal/term"
 )
 
 // Administrative operations are deliberately absent from the network protocol.
@@ -36,7 +36,7 @@ func operator(dir, action string) error {
 	if e != nil {
 		return e
 	}
-	pw, e := term.ReadPassword("Administrator master password: ")
+	pw, e := term.BobPassword()
 	if e != nil {
 		return e
 	}
@@ -59,24 +59,14 @@ func operator(dir, action string) error {
 func cmdAccess(kind string, args []string) error {
 	fs := newFlags(kind)
 	dir := fs.String("dir", "", "protected Bob directory")
-	pin := fs.String("spki", "", "independently verified SHA-256 of human TLS SPKI")
+	pin := fs.String("spki", "", "independently verified SHA-256 of operator TLS SPKI")
 	out := fs.String("out", "", "certificate output")
 	pos := parse(fs, args)
 	d := bobDir(*dir)
 	if len(pos) != 1 {
 		return fmt.Errorf("bob %s requires one input", kind)
 	}
-	if kind == "review-rules" {
-		rules, e := aclrules.LoadFile(pos[0])
-		if e != nil {
-			return errors.New("invalid v3 rules file")
-		}
-		for _, rule := range rules {
-			fmt.Printf("line=%d env_count=%d any_env=%t decision=DENY requires_manual_mapping=true\n", rule.LineNo, len(rule.EnvAllow), rule.EnvAny)
-		}
-		return nil
-	}
-	if kind == "revoke" || kind == "policy-apply" {
+	if kind == "revoke" || kind == "policy-apply" || kind == "policy-upgrade" {
 		var e error
 		var b []byte
 		if kind == "revoke" {
@@ -106,7 +96,7 @@ func cmdAccess(kind string, args []string) error {
 			return e
 		}
 		display, _ := json.Marshal(p, json.Deterministic(true))
-		fmt.Fprintf(os.Stderr, "Review trusted policy and both human keys out of band:\n%s\n", display)
+		fmt.Fprintf(os.Stderr, "Review trusted policy and both operator keys out of band:\n%s\n", display)
 		if e = operator(d, fmt.Sprintf("Install revision %d (%s)?", p.Revision, access.Digest(b))); e != nil {
 			return e
 		}
@@ -115,6 +105,14 @@ func cmdAccess(kind string, args []string) error {
 			return e
 		}
 		defer lock.Close()
+		if kind == "policy-upgrade" {
+			state, e := lockState(d)
+			if e != nil {
+				return e
+			}
+			defer state.Close()
+			return access.UpgradePolicy(d, b)
+		}
 		return access.Apply(d, b)
 	}
 	if kind == "migrate-v4" {
@@ -126,7 +124,7 @@ func cmdAccess(kind string, args []string) error {
 		if exists(d, "vault.json") {
 			return errors.New("destination already exists")
 		}
-		env, pass, e := loadAndUnwrapEnvelope(d, "Migration master password: ")
+		env, pass, e := loadAndUnwrapEnvelope(d)
 		if e != nil {
 			return e
 		}
@@ -178,7 +176,7 @@ func cmdAccess(kind string, args []string) error {
 		}
 		fmt.Printf("CN=%q sha256=%s spki_sha256=%s expires=%s\n", c.Subject.CommonName, access.Digest(c.Raw), access.Digest(c.RawSubjectPublicKeyInfo), c.NotAfter.UTC())
 		return nil
-	case "sign-human":
+	case "sign-operator":
 		raw, e := hex.DecodeString(*pin)
 		if e != nil || len(raw) != 32 || *out == "" {
 			return errors.New("supply --spki and --out")
@@ -198,7 +196,7 @@ func cmdAccess(kind string, args []string) error {
 		if e = operator(d, "Verified Secure Enclave enrollment and independent SPKI "+*pin+"?"); e != nil {
 			return e
 		}
-		cert, e := authority.SignHuman(b, [32]byte(raw), 90*24*time.Hour)
+		cert, e := authority.SignOperator(b, [32]byte(raw), 90*24*time.Hour)
 		if e != nil {
 			return e
 		}
@@ -209,9 +207,9 @@ func cmdAccess(kind string, args []string) error {
 
 // These checks catch common deployment mistakes. OS isolation (including
 // parent directories, ACLs and the service manager) is still a prerequisite.
-func checkServiceDir(dir string, agentUID int) error {
-	if (runtime.GOOS == "darwin" && agentUID < 0) || agentUID == os.Geteuid() {
-		return errors.New("use a separate service account and specify the workstation --agent-uid")
+func checkServiceDir(dir string, workstationUID int) error {
+	if (runtime.GOOS == "darwin" && workstationUID < 0) || workstationUID == os.Geteuid() {
+		return errors.New("use a separate service account and specify the workstation --workstation-uid")
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "ca.key")); !os.IsNotExist(err) {
 		return errors.New("keep the CA signing key offline, outside the service directory")

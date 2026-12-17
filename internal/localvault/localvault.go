@@ -14,8 +14,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/keyname"
-	"github.com/kaka-milan-22/AnB/v4/internal/statefile"
+	"github.com/kaka-milan-22/AnB/v5/internal/keyname"
+	"github.com/kaka-milan-22/AnB/v5/internal/statefile"
 )
 
 const Version = 1

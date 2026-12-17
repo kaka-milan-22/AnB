@@ -5,9 +5,6 @@ import SwiftUI
 
 @available(macOS 13.0, *)
 @MainActor func previews() throws {
-  let tls = "Authenticate the AnB human identity"
-  precondition(authenticationReason(tls, chinese: true) == "验证身份以连接 AnB")
-  precondition(authenticationReason(tls, chinese: false) == "Authenticate to connect to AnB")
   let app = NSApplication.shared
   app.setActivationPolicy(.prohibited)
   app.appearance = NSAppearance(named: .darkAqua)
@@ -24,24 +21,25 @@ import SwiftUI
   precondition(authenticationError(LAError(.userCancel)) == -1)
   precondition(authenticationError(LAError(.authenticationFailed)) == -2)
   precondition(authenticationError(LAError(.biometryLockout)) == -2)
-  for op in ["create", "delete", "reveal", "overwrite", "approve", "expired", "details", "english"]
+  for op in ["import", "delete", "reveal", "overwrite", "scan", "expired", "details", "english"]
   {
-    let exec = op == "approve"
     let c = Review(
-      Requester: exec ? "codex" : "kaka", Approver: "kaka",
-      Operation: ["expired", "details", "english"].contains(op) ? "create" : op,
-      Target: exec
-        ? "Brokered github-read ticket \(h) github.com/sample/project"
-        : op == "reveal" ? "private operator display" : "Bob vault",
+      Requester: "kaka", Approver: "kaka",
+      Operation: ["expired", "details", "english"].contains(op) ? "overwrite" : op,
+      Target: op == "reveal" ? "Interactive Terminal" : "Bob vault",
       Parameters: h, ID: h, Instance: h, Nonce: h, Channel: h, Fingerprint: h, Snapshot: h,
-      Keys: ["dev.human-touchid-test"], Namespaces: ["dev"], Issued: start - 2000,
-      Expires: start + 28000, Revision: 2, Version: 4)
+      Keys: ["dev.touchid-test"], Namespaces: ["dev"], Issued: start - 2000,
+      Expires: start + 28000, Revision: 2, Version: 401, Environment: "test")
     let copy = Copy(item: c, zh: op != "english")
-    precondition(authenticationReason(copy.reason, chinese: copy.zh) == copy.reason)
-    if op == "create" { precondition(copy.reason == "批准创建密钥 dev.human-touchid-test") }
-    if op == "reveal" { precondition(copy.reason == "批准查看密钥 dev.human-touchid-test") }
-    if op == "delete" { precondition(copy.reason == "批准删除密钥 dev.human-touchid-test") }
-    if op == "create" {
+    precondition(c.safe)
+    if op == "reveal" {
+      precondition(copy.reason == "批准查看密钥 dev.touchid-test")
+      let english = Copy(item: c, zh: false)
+      precondition(english.style.title == "Reveal Secret" && english.destination == "Interactive Terminal")
+      precondition(english.style.warning.contains("terminal scrollback"))
+    }
+    if op == "delete" { precondition(copy.reason == "批准删除密钥 dev.touchid-test") }
+    if op == "overwrite" {
       let panel = ReviewPanel(copy)
       precondition(panel.host!.frame.height > 400)
       func press(_ code: UInt16) {

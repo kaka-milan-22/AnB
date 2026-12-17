@@ -1,2 +1,1 @@
-# Verified v4.0.0-rc.1 Linux arm64 image ID
-linux/arm64 sha256:bbc4d673a4380eb404106852d8c1895a7558fb0e02bc3644e16cea68017b746e
+# Release packages add verified Wire 401 Linux image pins. Source builds require ANB_V4_BACKUP_IMAGE.

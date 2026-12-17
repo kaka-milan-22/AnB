@@ -3,14 +3,16 @@ package access
 import (
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/redact"
+	"github.com/kaka-milan-22/AnB/v5/internal/redact"
 )
 
+// Explicit opt-in binds the destination and response format into Parameters.
+// Empty Target remains the original wire 401 display request for old clients.
+const TerminalTarget = "Interactive Terminal"
+
 type Request struct {
-	Ticket   string            `json:"ticket,omitempty"`
 	Version  int               `json:"version"`
 	Op       string            `json:"op"`
 	Key      string            `json:"key,omitempty"`
@@ -30,11 +32,9 @@ type Metadata struct {
 	Bits     int
 }
 type Response struct {
-	Policy      string     `json:"policy,omitempty"`
-	Scope       *Scope     `json:"scope,omitempty"`
-	Rate        int        `json:"rate_limit,omitzero"`
-	Fingerprint string     `json:"sha256,omitempty"`
-	Ticket      string     `json:"ticket,omitempty"`
+	Rate        int    `json:"rate_limit,omitzero"`
+	Fingerprint string `json:"sha256,omitempty"`
+
 	Version     int        `json:"version"`
 	Error       string     `json:"error,omitempty"`
 	Identity    string     `json:"identity,omitempty"`
@@ -42,6 +42,7 @@ type Response struct {
 	Revision    uint64     `json:"revision,omitempty"`
 	Status      string     `json:"status,omitempty"`
 	Entries     []Metadata `json:"entries,omitempty"`
+	RevealBytes []byte     `json:"reveal_bytes,omitzero"`
 	Plaintext   string     `json:"plaintext,omitempty"`
 	Challenge   *Challenge `json:"challenge,omitempty"`
 }
@@ -55,12 +56,9 @@ type Challenge struct {
 	Issued, Expires                         int64
 }
 
-func (r Request) sensitive() bool {
-	return !slices.Contains([]string{"status", "list", "has", "metadata", "audit"}, r.Op)
-}
-
 func (r Request) valid() bool {
-	if r.Version != Version {
+	rule, ok := Classify(r.Op)
+	if !ok || rule.RequiresAdministrator || rule.LocalOnly || r.Version != Version {
 		return false
 	}
 	want := Request{Version: Version, Op: r.Op}
@@ -71,6 +69,9 @@ func (r Request) valid() bool {
 			return false
 		}
 		want.Key = r.Key
+		if r.Op == "reveal" && r.Target == TerminalTarget {
+			want.Target = TerminalTarget
+		}
 		if r.Op == "create" || r.Op == "overwrite" {
 			if r.Value == "" || len(r.Value) > 65536 {
 				return false
@@ -87,11 +88,6 @@ func (r Request) valid() bool {
 			}
 		}
 		want.Values = r.Values
-	case "approve":
-		if !fpRE.MatchString(r.Ticket) {
-			return false
-		}
-		want.Ticket = r.Ticket
 	case "exec":
 		if !Name(r.Executor) {
 			return false
@@ -132,3 +128,22 @@ func (r Request) valid() bool {
 var envName = regexp.MustCompile("^[A-Z_][A-Z0-9_]{0,63}$")
 
 func hash(v any) string { return Digest(canonical(v)) }
+
+// Exec has no optional inputs, even empty values or arrays.
+func decodeRequest(data []byte, r *Request) error {
+	if Decode(data, r) != nil || !r.valid() {
+		return denied
+	}
+	if r.Op == "exec" {
+		var only struct {
+			Version  int    `json:"version"`
+			Op       string `json:"op"`
+			Executor string `json:"executor"`
+		}
+		return Decode(data, &only)
+	}
+	return nil
+}
+
+// ValidBusinessRequest applies the same operation schema before opening mTLS.
+func (r Request) ValidBusinessRequest() bool { return r.valid() }

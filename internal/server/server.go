@@ -14,10 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/authz"
-	"github.com/kaka-milan-22/AnB/v4/internal/keyname"
-	"github.com/kaka-milan-22/AnB/v4/internal/keystore"
-	"github.com/kaka-milan-22/AnB/v4/internal/proto"
+	"github.com/kaka-milan-22/AnB/v5/internal/authz"
+	"github.com/kaka-milan-22/AnB/v5/internal/keyname"
+	"github.com/kaka-milan-22/AnB/v5/internal/keystore"
+	"github.com/kaka-milan-22/AnB/v5/internal/proto"
 )
 
 const (
@@ -44,6 +44,7 @@ func Sessions(handler func(*tls.Conn), audit Emitter) *Server {
 }
 
 type Server struct {
+	counts  handshakeCounters
 	session func(*tls.Conn)
 	timeout time.Duration
 	store   *keystore.Store
@@ -126,7 +127,7 @@ func (s *Server) serve(ln net.Listener, maxActive, maxHandshakes int, handshakeT
 				return tc.Handshake()
 			}()
 			if err != nil {
-				s.audit("HANDSHAKE_FAIL", "remote", c.RemoteAddr().String())
+				s.handshakeFailed(tc, err)
 				return
 			}
 			if s.session != nil {

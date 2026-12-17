@@ -46,8 +46,8 @@ command -v "${restart[0]}" >/dev/null || die "restart command not found: ${resta
 # Master password: env if set (automation), else prompt once and hold it.
 if [ -z "${ANB_BOB_PASSWORD:-}" ]; then
   [ -t 0 ] || die "no TTY and \$ANB_BOB_PASSWORD unset — can't get the master password"
-  printf 'Master password: ' >&2
-  read -rs ANB_BOB_PASSWORD; echo >&2
+  if ! IFS= read -rs -p 'Bob master password: ' ANB_BOB_PASSWORD; then echo >&2; exit 1; fi
+  echo >&2
   [ -n "$ANB_BOB_PASSWORD" ] || die "empty password"
 fi
 export ANB_BOB_PASSWORD

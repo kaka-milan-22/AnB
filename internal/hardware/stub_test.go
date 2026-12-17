@@ -8,9 +8,7 @@ func TestNoProviderFallback(t *testing.T) {
 	if Available() {
 		t.Fatal("reported biometric support")
 	}
-	for _, create := range []bool{true, false} {
-		if _, e := Open("operator", create); e == nil {
-			t.Fatal("unexpected fallback")
-		}
+	if _, _, e := CreateCryptoKit("operator"); e == nil {
+		t.Fatal("unexpected fallback")
 	}
 }

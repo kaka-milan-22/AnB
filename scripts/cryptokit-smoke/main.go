@@ -1,10 +1,11 @@
 //go:build darwin && arm64 && cgo && anb_cryptokit
 
 // Interactive integration check. No installed identities, network destinations,
-// agent profiles or operator state are accepted as inputs.
+// installed profiles or operator state are accepted as inputs.
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -19,14 +20,14 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/access"
-	"github.com/kaka-milan-22/AnB/v4/internal/ca"
-	"github.com/kaka-milan-22/AnB/v4/internal/crypto"
-	"github.com/kaka-milan-22/AnB/v4/internal/hardware"
-	"github.com/kaka-milan-22/AnB/v4/internal/keystore"
-	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v4/internal/mtls"
-	"github.com/kaka-milan-22/AnB/v4/internal/server"
+	"github.com/kaka-milan-22/AnB/v5/internal/access"
+	"github.com/kaka-milan-22/AnB/v5/internal/ca"
+	"github.com/kaka-milan-22/AnB/v5/internal/crypto"
+	"github.com/kaka-milan-22/AnB/v5/internal/hardware"
+	"github.com/kaka-milan-22/AnB/v5/internal/keystore"
+	"github.com/kaka-milan-22/AnB/v5/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v5/internal/mtls"
+	"github.com/kaka-milan-22/AnB/v5/internal/server"
 )
 
 func init() { runtime.LockOSThread() }
@@ -66,7 +67,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("CSR: %w", err)
 	}
-	cert, err := authority.SignHuman(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr}), sha256.Sum256(spki), time.Hour)
+	cert, err := authority.SignOperator(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr}), sha256.Sum256(spki), time.Hour)
 	if err != nil {
 		return err
 	}
@@ -88,9 +89,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	policy, err := json.Marshal(access.Policy{Version: 4, Revision: 1, Default: "deny", TTL: 90, Identities: map[string]access.Identity{
-		name: {Role: "human", Rate: 12, Fingerprint: access.Digest(leaf.Raw), SPKI: access.Digest(spki), Approval: hex.EncodeToString(approval)},
-	}, Policies: map[string]access.Scope{}, Executors: map[string]access.Executor{}, Revoked: []string{}})
+	policy, err := json.Marshal(access.Policy{Version: access.Version, Revision: 1, Default: "deny", TTL: 90, Identities: map[string]access.Identity{
+		name: {Role: access.Role, Rate: 12, Fingerprint: access.Digest(leaf.Raw), SPKI: access.Digest(spki), Approval: hex.EncodeToString(approval)},
+	}, Executors: map[string]access.Executor{}, Revoked: []string{}})
 	if err != nil {
 		return err
 	}
@@ -135,8 +136,8 @@ func run() error {
 	done := make(chan struct{})
 	go func() { defer close(done); server.Sessions(service.Session, audit).Serve(l) }()
 	defer func() { l.Close(); <-done }()
-	fmt.Println("Restored. Authenticate TLS, then review create", target)
-	result, err := access.Call(l.Addr().String(), client, access.Request{Version: 4, Op: "create", Key: target, Value: "test-only"}, restored)
+	fmt.Println("Restored. Expect silent mTLS and create", target)
+	result, err := access.Call(l.Addr().String(), client, access.Request{Version: access.Version, Op: "create", Key: target, Value: "test-only"}, nil)
 	if err != nil {
 		data, checkErr := v.Load()
 		if checkErr != nil {
@@ -152,22 +153,24 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if _, ok := after.Get(target); !ok || result.Status != "ok" || result.Identity != name || result.Role != "human" {
+	if _, ok := after.Get(target); !ok || result.Status != "ok" || result.Identity != name || result.Role != access.Role {
 		return errors.New("unexpected result")
 	}
-	fmt.Println("PASS TLS 1.3 mTLS, hardware approval, Bob challenge verification and synthetic Vault commit")
+	fmt.Println("PASS TLS 1.3 mTLS and synthetic insert without approval")
 	if extended {
 		for _, r := range []access.Request{
-			{Version: 4, Op: "status"}, {Version: 4, Op: "list"}, {Version: 4, Op: "metadata", Key: target},
-			{Version: 4, Op: "overwrite", Key: target, Value: "replacement-fixture"},
-			{Version: 4, Op: "reveal", Key: target}, {Version: 4, Op: "delete", Key: target},
+			{Version: access.Version, Op: "status"}, {Version: access.Version, Op: "list"}, {Version: access.Version, Op: "has", Key: target}, {Version: access.Version, Op: "audit"}, {Version: access.Version, Op: "metadata", Key: target},
+			{Version: access.Version, Op: "overwrite", Key: target, Value: "replacement-fixture"},
+			{Version: access.Version, Op: "reveal", Key: target, Target: access.TerminalTarget}, {Version: access.Version, Op: "delete", Key: target},
 		} {
 			fmt.Println("Next synthetic operation", r.Op)
 			out, e := access.Call(l.Addr().String(), client, r, restored)
 			if e != nil {
 				return e
 			}
-			if out.Status != "ok" || out.Identity != name || out.Role != "human" || (r.Op == "reveal" && out.Plaintext != "replacement-fixture") {
+			badReveal := r.Op == "reveal" && !bytes.Equal(out.RevealBytes, []byte("replacement-fixture"))
+			clear(out.RevealBytes)
+			if out.Status != "ok" || out.Identity != name || out.Role != access.Role || badReveal {
 				return errors.New("unexpected test result")
 			}
 		}

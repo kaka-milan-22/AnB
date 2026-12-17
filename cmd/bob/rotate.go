@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/crypto"
-	"github.com/kaka-milan-22/AnB/v4/internal/term"
+	"github.com/kaka-milan-22/AnB/v5/internal/crypto"
+	"github.com/kaka-milan-22/AnB/v5/internal/term"
 )
 
 // rotate-master-password — by default re-wraps the existing master keys
@@ -36,7 +36,7 @@ func cmdRotateMasterPassword(args []string) error {
 	}
 	defer lock.Close()
 
-	envFile, oldPass, err := loadAndUnwrapEnvelope(d, "Current master password: ")
+	envFile, oldPass, err := loadAndUnwrapEnvelope(d)
 	if err != nil {
 		return err
 	}
@@ -47,7 +47,7 @@ func cmdRotateMasterPassword(args []string) error {
 		if !term.StdinIsTTY() {
 			return fmt.Errorf("rotate-master-password needs the new password: run on a TTY or set ANB_BOB_NEW_PASSWORD")
 		}
-		if newPass, err = term.ReadNewPassword("New master password: "); err != nil {
+		if newPass, err = term.NewBobPassword(); err != nil {
 			return err
 		}
 	}
@@ -121,7 +121,7 @@ func cmdRotateMasterKey(args []string) error {
 	}
 	defer lock.Close()
 
-	envFile, pass, err := loadAndUnwrapEnvelope(d, "Master password: ")
+	envFile, pass, err := loadAndUnwrapEnvelope(d)
 	if err != nil {
 		return err
 	}
@@ -244,7 +244,7 @@ func cmdListKeys(args []string) error {
 // env) for the master password, validates it against the CURRENT K, and
 // returns (envFile, password) ready for further unwrap. Atomic: if the
 // password is wrong, returns an error before any disk write.
-func loadAndUnwrapEnvelope(dir, prompt string) (*crypto.EnvelopeFile, string, error) {
+func loadAndUnwrapEnvelope(dir string) (*crypto.EnvelopeFile, string, error) {
 	if !exists(dir, "envelope.json") {
 		return nil, "", fmt.Errorf("no envelope.json in %s — run `bob init` first", dir)
 	}
@@ -268,7 +268,7 @@ func loadAndUnwrapEnvelope(dir, prompt string) (*crypto.EnvelopeFile, string, er
 		if !term.StdinIsTTY() {
 			return nil, "", fmt.Errorf("needs the master password: run on a TTY or set ANB_BOB_PASSWORD")
 		}
-		if pass, err = term.ReadPassword(prompt); err != nil {
+		if pass, err = term.BobPassword(); err != nil {
 			return nil, "", err
 		}
 	}

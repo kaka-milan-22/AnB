@@ -14,11 +14,6 @@ private struct Prehashed: Digest {
     }
 }
 
-func authenticationReason(_ reason: String, chinese: Bool) -> String {
-    guard reason == "Authenticate the AnB human identity" else { return reason }
-    return chinese ? "验证身份以连接 AnB" : "Authenticate to connect to AnB"
-}
-
 func authenticationError(_ error: Error) -> Int32 {
     var e = error as NSError
     for _ in 0..<4 {
@@ -37,7 +32,7 @@ private typealias Key = SecureEnclave.P256.Signing.PrivateKey
 // A zero count generates a new key. A nil digest requests only its public point.
 // The caller provides 65 bytes for a point or up to 72 bytes for a DER signature.
 @_cdecl("anbCryptoKit")
-public func operate(_ block: UnsafeMutablePointer<UInt8>, _ count: Int32, _ capacity: Int32,
+public func operate(_ purpose: Int32, _ block: UnsafeMutablePointer<UInt8>, _ count: Int32, _ capacity: Int32,
                     _ digest: UnsafePointer<UInt8>?, _ reason: UnsafePointer<CChar>,
                     _ output: UnsafeMutablePointer<UInt8>) -> Int32 {
     autoreleasepool {
@@ -46,17 +41,20 @@ public func operate(_ block: UnsafeMutablePointer<UInt8>, _ count: Int32, _ capa
         defer { ctx.invalidate() }
         ctx.localizedFallbackTitle = ""
         ctx.touchIDAuthenticationAllowableReuseDuration = 0
-        let prompt = String(cString: reason)
-        ctx.localizedReason = authenticationReason(prompt, chinese: prefersChinese)
-        guard ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil),
-              ctx.biometryType == .touchID else { return -2 }
-        ctx.interactionNotAllowed = digest == nil
+        guard purpose == 0 || purpose == 1 else { return 0 }
+        let approval = purpose == 1
+        ctx.interactionNotAllowed = !approval || digest == nil
+        if approval && (digest != nil || count == 0) {
+            ctx.localizedReason = String(cString: reason)
+            guard ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil),
+                  ctx.biometryType == .touchID else { return -2 }
+        }
         do {
             let key: Key
             if count == 0 {
                 guard digest == nil, let acl = SecAccessControlCreateWithFlags(nil,
                     kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
-                    [.privateKeyUsage, .biometryCurrentSet], nil) else { return 0 }
+                    approval ? [.privateKeyUsage, .biometryCurrentSet] : [.privateKeyUsage], nil) else { return 0 }
                 key = try Key(compactRepresentable: false, accessControl: acl, authenticationContext: ctx)
                 let sealed = key.dataRepresentation
                 guard !sealed.isEmpty, sealed.count <= Int(capacity) else { return 0 }
@@ -80,3 +78,6 @@ public func operate(_ block: UnsafeMutablePointer<UInt8>, _ count: Int32, _ capa
         }
     }
 }
+
+@_cdecl("anbEnclaveAvailable")
+public func enclaveAvailable() -> Int32 { SecureEnclave.isAvailable ? 1 : 0 }

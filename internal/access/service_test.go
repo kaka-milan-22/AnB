@@ -19,11 +19,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/ca"
-	"github.com/kaka-milan-22/AnB/v4/internal/keystore"
-	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v4/internal/mtls"
-	"github.com/kaka-milan-22/AnB/v4/internal/server"
+	"github.com/kaka-milan-22/AnB/v5/internal/ca"
+	"github.com/kaka-milan-22/AnB/v5/internal/keystore"
+	"github.com/kaka-milan-22/AnB/v5/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v5/internal/mtls"
+	"github.com/kaka-milan-22/AnB/v5/internal/server"
 )
 
 func must(t *testing.T, e error) {
@@ -40,14 +40,14 @@ func encode(t *testing.T, v any) []byte {
 }
 
 type rig struct {
-	server              *tls.Config
-	roots               []byte
-	ca                  *x509.Certificate
-	dir, addr           string
-	s                   *Service
-	p                   *Policy
-	human, agent, other *tls.Config
-	approval            *ecdsa.PrivateKey
+	server                 *tls.Config
+	roots                  []byte
+	ca                     *x509.Certificate
+	dir, addr              string
+	s                      *Service
+	p                      *Policy
+	operator, agent, other *tls.Config
+	approval               *ecdsa.PrivateKey
 }
 
 func pins(c *x509.Certificate, role string) Identity {
@@ -66,15 +66,15 @@ func setup(t *testing.T) *rig {
 	must(t, e)
 	cfg, e := mtls.ServerConfig(sc, sk, ca1.CertPEM)
 	must(t, e)
-	agent := func() *tls.Config {
-		ac, ak, e := ca1.IssueClient("agent-default", time.Hour)
+	legacy := func(cn string) *tls.Config {
+		ac, ak, e := ca1.IssueClient(cn, time.Hour)
 		must(t, e)
 		c, e := mtls.ClientConfig(ac, ak, ca1.CertPEM, "localhost")
 		must(t, e)
 		return c
 	}
-	h.agent = agent()
-	h.other = agent()
+	h.agent = legacy("agent-default")
+	h.other = legacy("operator")
 	key, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	must(t, e)
 	h.approval, e = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -83,20 +83,18 @@ func setup(t *testing.T) *rig {
 	must(t, e)
 	spki, e := x509.MarshalPKIXPublicKey(key.Public())
 	must(t, e)
-	cert, e := ca1.SignHuman(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr}), sha256.Sum256(spki), time.Hour)
+	cert, e := ca1.SignOperator(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr}), sha256.Sum256(spki), time.Hour)
 	must(t, e)
 	blk, _ := pem.Decode(cert)
 	leaf, e := x509.ParseCertificate(blk.Bytes)
 	must(t, e)
-	h.human, e = mtls.SignerClient(leaf, key, ca1.CertPEM, "localhost")
+	h.operator, e = mtls.SignerClient(leaf, key, ca1.CertPEM, "localhost")
 	must(t, e)
-	human := pins(leaf, "human")
+	operator := pins(leaf, Role)
 	pub, e := h.approval.PublicKey.Bytes()
 	must(t, e)
-	human.Approval = hex.EncodeToString(pub)
-	ai := pins(h.agent.Certificates[0].Leaf, "agent")
-	ai.Policy = "dev"
-	h.p = &Policy{Version: 4, Revision: 1, Default: "deny", TTL: 30, Identities: map[string]Identity{"operator": human, "agent-default": ai}, Policies: map[string]Scope{"dev": {Namespaces: []string{"dev"}, Prefixes: []string{"gh-"}, Operations: []string{"metadata", "create", "exec"}, Executors: []string{"github-read"}}}, Executors: map[string]Executor{"github-read": {Kind: "github-read", Key: "dev.gh-token", Repo: "sample/project"}}}
+	operator.Approval = hex.EncodeToString(pub)
+	h.p = &Policy{Version: Version, Revision: 1, Default: "deny", TTL: 30, Identities: map[string]Identity{"operator": operator}, Executors: map[string]Executor{"github-read": {Kind: "github-read", Key: "dev.gh-token", Repo: "sample/project"}}}
 	must(t, Apply(h.dir, encode(t, h.p)))
 	store := keystore.New(nil)
 	store.Hold(make([]byte, 32), 0)
@@ -148,22 +146,20 @@ func round(c *tls.Conn, b []byte) (Response, error) {
 
 func TestMixedTLS(t *testing.T) {
 	h := setup(t)
-	for _, cfg := range []*tls.Config{h.agent, h.human} {
-		c := dial(t, h, cfg)
-		st := c.ConnectionState()
-		if st.Version != tls.VersionTLS13 || st.CurveID != tls.X25519MLKEM768 {
-			t.Fatal("transport downgraded")
-		}
-		r, e := round(c, []byte(`{"version":4,"op":"status"}`))
-		must(t, e)
-		if r.Status != "ok" {
-			t.Fatalf("status %+v", r)
-		}
+	c := dial(t, h, h.operator)
+	st := c.ConnectionState()
+	if st.Version != tls.VersionTLS13 || st.CurveID != tls.X25519MLKEM768 {
+		t.Fatal("transport downgraded")
 	}
-	if r, e := round(dial(t, h, h.other), []byte(`{"version":4,"op":"status"}`)); e == nil && r.Status == "ok" {
+	r, e := round(c, []byte(`{"version":401,"op":"status"}`))
+	must(t, e)
+	if r.Status != "ok" {
+		t.Fatalf("status %+v", r)
+	}
+	if r, e := round(dial(t, h, h.other), []byte(`{"version":401,"op":"status"}`)); e == nil && r.Status == "ok" {
 		t.Fatal("same-name replacement accepted")
 	}
-	leaf := h.human.Certificates[0].Leaf
+	leaf := h.operator.Certificates[0].Leaf
 	if ca.CheckCertificate(leaf) == nil {
 		t.Fatal("global relaxation")
 	}
@@ -178,24 +174,26 @@ func TestMixedTLS(t *testing.T) {
 	}
 }
 
-func TestAgentBoundary(t *testing.T) {
+func TestWireBoundary(t *testing.T) {
 	h := setup(t)
-	for _, line := range []string{`{"op":"decrypt","key":"dev.gh-token","packed":"x"}`, `{"version":4,"op":"decryptMany"}`, `{"version":4,"op":"status","role":"human"}`, `{"version":4,"op":"status","op":"list"}`, `{"version":4,"op":"metadata","key":"prod.gh-token"}`, `{"version":4,"op":"has","key":"dev.hidden"}`, `{"version":4,"op":"create","key":"dev.gh-token","value":"bad"}`, `{"version":4,"op":"create","key":"default.gh-token","value":"bad"}`, `{"version":4,"op":"exec","executor":"github-read","args":["sh"]}`, `{"version":4,"op":"delete","key":"dev.gh-token"}`, `{"version":4,"op":"reveal","key":"dev.gh-token"}`} {
-		r, e := round(dial(t, h, h.agent), []byte(line))
+	for _, line := range []string{
+		`{"version":4,"op":"status"}`, `{"version":4,"op":"create","key":"dev.other","value":"x"}`,
+		`{"version":401,"op":"decryptMany"}`, `{"version":401,"op":"status","role":"human"}`, `{"version":401,"op":"status","op":"list"}`,
+		`{"version":401,"op":"approve","ticket":"old"}`,
+	} {
+		r, e := round(dial(t, h, h.operator), []byte(line))
 		must(t, e)
 		if r.Error == "" || r.Plaintext != "" || r.Challenge != nil {
-			t.Fatalf("allowed %s", line)
+			t.Fatal(line)
 		}
 	}
-	r, e := round(dial(t, h, h.agent), []byte(`{"version":4,"op":"list"}`))
-	must(t, e)
-	if len(r.Entries) != 1 || r.Entries[0].Key != "dev.gh-token" {
-		t.Fatal(r)
+	if _, e := Call(h.addr, h.agent, Request{Version: Version, Op: "status"}, nil); e == nil {
+		t.Fatal("legacy agent")
 	}
-	r, e = round(dial(t, h, h.agent), []byte(`{"version":4,"op":"create","key":"dev.gh-new","value":"new"}`))
-	must(t, e)
-	if r.Status != "ok" {
-		t.Fatal(r)
+	leaf := *h.operator.Certificates[0].Leaf
+	leaf.Extensions = nil
+	if _, ok := h.p.peer(&leaf, time.Now()); ok {
+		t.Fatal("unmarked certificate")
 	}
 }
 
@@ -204,13 +202,13 @@ func TestLiveRevocation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go h.s.Watch(ctx)
-	c := dial(t, h, h.agent)
-	old := h.p.Identities["agent-default"]
-	delete(h.p.Identities, "agent-default")
+	c := dial(t, h, h.operator)
+	old := h.p.Identities["operator"]
+	delete(h.p.Identities, "operator")
 	h.p.Revoked = []string{old.Fingerprint}
 	h.p.Revision++
 	must(t, Apply(h.dir, encode(t, h.p)))
-	if r, e := round(c, []byte(`{"version":4,"op":"status"}`)); e == nil && r.Error == "" {
+	if r, e := round(c, []byte(`{"version":401,"op":"status"}`)); e == nil && r.Error == "" {
 		t.Fatal("revoked session")
 	}
 	if e := Apply(h.dir, encode(t, h.p)); e == nil {

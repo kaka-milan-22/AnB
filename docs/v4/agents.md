@@ -1,42 +1,13 @@
-# One CLI for agents and automation
+# 统一 CLI 与自动化
 
-Install the v4 Alice executable in a trusted location visible to the agent's
-shell. Enroll `agent-default` once. The default requires no product settings.
-Use the following as commands in the tool's shell, with an absolute path to
-the approved binary if PATH is not controlled.
+任何自动化只调用已部署的 Alice CLI。默认 prod，测试环境显式使用 alice --profile test。无专属 Identity、SDK、进程识别或本地规则。
 
 ```sh
-export ANB_PROFILE=agent
-alice identity current
 alice policy check
-alice status
+alice get dev.example
+alice exec --operation github-api
 ```
 
-Profiles select credentials. A tool that sanitizes its environment can run
-`alice --profile agent status` directly. A sandbox may also need explicit access
-to the client profile and Bob address. Never mount Bob state or the Human
-Keychain into a sandbox.
+exec 只发送版本、操作名和已登记 ID。Bob 内置 github-read 仅执行一次 HTTPS GET 到 https://api.github.com/repos/OWNER/REPO。唯一可用凭据由 Policy 的 key 决定。没有外部 executable、argv、Shell、环境变量注入、Working Directory、PATH 查找、代理、重定向、Cookie 或用户指定 URL。超时 8 秒，响应头上限 32 KiB。仅 200 返回 accessible，其他结果只返回固定错误或 OUTCOME_UNKNOWN。响应体丢弃，不转发 stdout 或 stderr。
 
-| Surface and official reference | Example |
-|---|---|
-| [Codex CLI and Desktop configuration](https://developers.openai.com/codex/config-reference/) | Request `alice --profile agent status` directly. |
-| [Claude Code settings](https://code.claude.com/docs/en/settings) | Ask the shell to run `alice --profile agent status`. |
-| [OpenCode shell](https://opencode.ai/docs/tools/) | Run `alice --profile agent list` using the shell tool. |
-| [OpenCLI](https://github.com/jackwener/opencli/blob/main/docs/guide/installation.md) | In the surrounding shell or automation run `alice --profile agent status` separately. No OpenCLI flag, browser extension or internal shell facility is assumed. |
-| [GitHub Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference) | Ask its shell tool to run `alice --profile agent exec --operation github-read`. Keep ordinary tool approvals enabled. |
-| [Gemini CLI shell](https://geminicli.com/docs/tools/shell/) | Run `alice --profile agent get dev.github-token` with the shell tool. |
-| [Cursor Agent terminal](https://cursor.com/docs/agent/terminal) | Run `alice --profile agent audit` in the agent terminal. |
-| CI or scripts | Provision a dedicated profile and run `alice --profile ci status` before the workflow. |
-
-For isolation by grant, enroll a separate certificate and change the profile
-name. Never grant more rights based on a process name, tool name, inherited
-variable or user agent. The same OS user can copy another file credential.
-If an approval ticket is returned, give the ticket ID to the operator through
-the approved workflow. Do not request the secret, approve it yourself, automate
-Touch ID or retry unknown outcomes. No plugin or MCP server is required.
-
-## Deployment profiles and validation
-
-Shared access uses the provisioned agent-default certificate. For dedicated access enroll a new certificate, for example ci, through [operator enrollment](operations.md). Run `alice --profile ci policy check` and compare the exact expected identity and scope. Configure only metadata at first. Grant create separately for reserved scratch prefixes only. A named executor requires its own grant, key scope and optional independent Human approval. The holder cannot grant itself access. Never fall back to v3.
-
-The v4 CLI and mTLS flow are integration-tested with synthetic certificates. A Codex deployment was operator-validated. Other product rows describe generic shell invocations, not vendor-specific end-to-end certification. CI should use a dedicated credential in a protected runner and never make it available to untrusted pull requests.
+禁止将旧 ticket 规则直接转换为免审批授权。只有 Administrator 能显式注册自动执行的 ID。调用失败时不请求 Touch ID，不换 Profile，不降级，不自动重试。任何新 Executor 类型需独立实现和审查。

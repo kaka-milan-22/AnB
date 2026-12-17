@@ -18,13 +18,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/access"
-	"github.com/kaka-milan-22/AnB/v4/internal/ca"
-	"github.com/kaka-milan-22/AnB/v4/internal/crypto"
-	"github.com/kaka-milan-22/AnB/v4/internal/keystore"
-	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v4/internal/mtls"
-	"github.com/kaka-milan-22/AnB/v4/internal/statefile"
+	"github.com/kaka-milan-22/AnB/v5/internal/access"
+	"github.com/kaka-milan-22/AnB/v5/internal/ca"
+	"github.com/kaka-milan-22/AnB/v5/internal/crypto"
+	"github.com/kaka-milan-22/AnB/v5/internal/keystore"
+	"github.com/kaka-milan-22/AnB/v5/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v5/internal/mtls"
+	"github.com/kaka-milan-22/AnB/v5/internal/statefile"
 	"golang.org/x/sys/unix"
 )
 
@@ -35,21 +35,23 @@ func must(t *testing.T, e error) {
 	}
 }
 func fixture(t *testing.T) map[string]snapshot {
+	f, _ := withOperator(t)
+	return f
+}
+func withOperator(t *testing.T) (map[string]snapshot, *ecdsa.PrivateKey) {
 	c, e := ca.NewCA("fixture", time.Hour)
 	must(t, e)
 	ck, e := c.MarshalKey()
 	must(t, e)
 	sc, sk, e := c.IssueServer([]string{"localhost"}, time.Hour)
 	must(t, e)
-	ac, ak, e := c.IssueClient("sample", time.Hour)
-	must(t, e)
 	key, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	must(t, e)
-	csr, e := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "test-human"}}, key)
+	csr, e := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "test-operator"}}, key)
 	must(t, e)
 	spki, e := x509.MarshalPKIXPublicKey(key.Public())
 	must(t, e)
-	hc, e := c.SignHuman(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr}), sha256.Sum256(spki), time.Hour)
+	hc, e := c.SignOperator(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr}), sha256.Sum256(spki), time.Hour)
 	must(t, e)
 	k, e := crypto.NewMasterKey()
 	must(t, e)
@@ -65,13 +67,12 @@ func fixture(t *testing.T) map[string]snapshot {
 	must(t, e)
 	v, e := json.Marshal(localvault.Vault{Version: 1, Secrets: map[string]localvault.SecretEntry{"dev.test": {KeyEpoch: 1, Value: value}}})
 	must(t, e)
-	p := []byte(`{"version":4,"revision":7,"default":"deny","identities":{},"policies":{},"executors":{},"revoked":[]}`)
+	p := []byte(`{"version":401,"revision":7,"default":"deny","identities":{},"executors":{},"revoked":[]}`)
 	return map[string]snapshot{
-		"bob":     {"ca.crt": c.CertPEM, "server.crt": sc, "server.key": sk, "envelope.json": envelope, "policy.json": p, "policy.sha256": []byte(access.Digest(p)), "vault.json": v},
-		"offline": {"ca.crt": c.CertPEM, "ca.key": ck, "envelope.json": envelope},
-		"agent":   {"ca.crt": c.CertPEM, "client.crt": ac, "client.key": ak, "profile.json": []byte(`{"identity":"sample","server":"localhost","address":"localhost:1234"}`)},
-		"human":   {"ca.crt": c.CertPEM, "client.crt": hc, "profile.json": []byte(`{"identity":"test-human","server":"localhost","address":"localhost:1234","label":"fixture","provider":"cryptokit","sealed_sha256":"` + access.Digest(v) + `"}`)},
-	}
+		"bob":      {"ca.crt": c.CertPEM, "server.crt": sc, "server.key": sk, "envelope.json": envelope, "policy.json": p, "policy.sha256": []byte(access.Digest(p)), "vault.json": v},
+		"offline":  {"ca.crt": c.CertPEM, "ca.key": ck, "envelope.json": envelope},
+		"operator": {"ca.crt": c.CertPEM, "client.crt": hc, "profile.json": []byte(`{"version":401,"identity":"test-operator","server":"localhost","address":"localhost:1234","label":"fixture","provider":"cryptokit-local-acl","sealed_sha256":"` + access.Digest(v) + `"}`)},
+	}, key
 }
 func TestArchive(t *testing.T) {
 	for kind, s := range fixture(t) {
@@ -157,7 +158,7 @@ func TestCLI(t *testing.T) {
 	t.Setenv("ANB_BACKUP_REMOTE", "") // Never contact a configured remote during fixture tests.
 	other := filepath.Join(dir, "wrong")
 	command(true, "age-keygen", "-o", other)
-	fixtures := fixture(t)
+	fixtures, key := withOperator(t)
 	for kind, s := range fixtures {
 		if kind != "bob" {
 			src := filepath.Join(dir, kind)
@@ -178,11 +179,16 @@ func TestCLI(t *testing.T) {
 			}
 			continue
 		}
-		agent := fixtures["agent"]
-		cfg, err := mtls.ClientConfig(agent["client.crt"], agent["client.key"], agent["ca.crt"], "localhost")
+		block, _ := pem.Decode(fixtures["operator"]["client.crt"])
+		leaf, err := x509.ParseCertificate(block.Bytes)
 		must(t, err)
-		leaf := cfg.Certificates[0].Leaf
-		s["policy.json"] = []byte(fmt.Sprintf(`{"version":4,"revision":7,"default":"deny","identities":{"sample":{"role":"agent","sha256":"%s","spki_sha256":"%s","policy":"fixture","rate_limit":5000}},"policies":{"fixture":{"namespaces":["dev"],"key_prefixes":["test"],"operations":["metadata","create"],"executors":[]}},"executors":{},"revoked":[]}`, access.Digest(leaf.Raw), access.Digest(leaf.RawSubjectPublicKeyInfo)))
+		cfg, err := mtls.SignerClient(leaf, key, s["ca.crt"], "localhost")
+		must(t, err)
+		ap, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		must(t, err)
+		pub, err := ap.PublicKey.Bytes()
+		must(t, err)
+		s["policy.json"] = []byte(fmt.Sprintf(`{"version":401,"revision":7,"default":"deny","identities":{"test-operator":{"role":"operator","sha256":"%s","spki_sha256":"%s","approval_key":"%x","rate_limit":5000}},"executors":{},"revoked":[]}`, access.Digest(leaf.Raw), access.Digest(leaf.RawSubjectPublicKeyInfo), pub))
 		s["policy.sha256"] = []byte(access.Digest(s["policy.json"]))
 		src := filepath.Join(dir, "source")
 		must(t, install(s, src, false))
@@ -283,7 +289,7 @@ func TestCLI(t *testing.T) {
 					t.Fatal("expected loopback")
 				}
 				create := func(i int) error {
-					_, err := access.Call(addr, cfg, access.Request{Version: 4, Op: "create", Key: fmt.Sprintf("dev.test-%d", i), Value: "fixture"}, nil)
+					_, err := access.Call(addr, cfg, access.Request{Version: access.Version, Op: "create", Key: fmt.Sprintf("dev.test-%d", i), Value: "fixture"}, nil)
 					return err
 				}
 				must(t, create(0))
@@ -307,7 +313,7 @@ func TestCLI(t *testing.T) {
 					defer func() { close(stop); must(t, <-done) }()
 					command(true, script, "backup", "bob", "--container", cid, "-o", hot)
 				}()
-				out, err := access.Call(addr, cfg, access.Request{Version: 4, Op: "list"}, nil)
+				out, err := access.Call(addr, cfg, access.Request{Version: access.Version, Op: "list"}, nil)
 				must(t, err)
 				total = len(out.Entries)
 				if total < 3 {
@@ -337,13 +343,13 @@ func TestCLI(t *testing.T) {
 						t.Fatal("source Bob changed during live backup")
 					}
 					dst := command(true, d, "port", id, "8443/tcp")
-					restored, err := access.Call(dst, cfg, access.Request{Version: 4, Op: "list"}, nil)
+					restored, err := access.Call(dst, cfg, access.Request{Version: access.Version, Op: "list"}, nil)
 					must(t, err)
 					if len(restored.Entries) < 2 || len(restored.Entries) > len(out.Entries) {
 						t.Fatal("invalid snapshot size")
 					}
 					for i := 0; i < len(restored.Entries)-1; i++ {
-						if _, err := access.Call(dst, cfg, access.Request{Version: 4, Op: "has", Key: fmt.Sprintf("dev.test-%d", i)}, nil); err != nil {
+						if _, err := access.Call(dst, cfg, access.Request{Version: access.Version, Op: "has", Key: fmt.Sprintf("dev.test-%d", i)}, nil); err != nil {
 							t.Fatal("snapshot gap", i, err)
 						}
 					}
@@ -425,5 +431,23 @@ func TestLiveSnapshot(t *testing.T) {
 		if !bytes.Equal(v, a) && !bytes.Equal(v, b) {
 			t.Fatal("torn vault")
 		}
+	}
+}
+
+func TestOperatorProfile401(t *testing.T) {
+	s := fixture(t)["operator"]
+	original := s["profile.json"]
+	s["profile.json"] = bytes.Replace(original, []byte("cryptokit-local-acl"), []byte("cryptokit"), 1)
+	must(t, validate("operator", s))
+	for _, change := range [][2]string{{"401", "4"}, {"cryptokit-local-acl", "secure-enclave"}, {"test-operator", "wrong-name"}, {"sealed_sha256", "unknown"}} {
+		s["profile.json"] = bytes.Replace(original, []byte(change[0]), []byte(change[1]), 1)
+		if validate("operator", s) == nil {
+			t.Fatalf("accepted invalid profile field %s", change[0])
+		}
+	}
+	s["profile.json"] = original
+	s["client.key"] = []byte("fixture")
+	if validate("operator", s) == nil {
+		t.Fatal("accepted extra file")
 	}
 }

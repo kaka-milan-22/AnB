@@ -10,11 +10,53 @@ import (
 	"time"
 )
 
+// Stable error codes use the existing wire 401 error string. Context is
+// added locally only from validated request fields, never server text.
+const (
+	codeMissing  = "KEY_NOT_FOUND"
+	codeExists   = "KEY_ALREADY_EXISTS"
+	codeExecutor = "EXECUTOR_NOT_ALLOWED"
+	codeVault    = "VAULT_UNAVAILABLE"
+	codeExpired  = "APPROVAL_EXPIRED"
+)
+
 var (
+	ErrKeyNotFound = errors.New("key not found")
+	ErrKeyExists   = errors.New("key already exists")
+	ErrExecutor    = errors.New("executor not allowed")
+	ErrVault       = errors.New("vault unavailable")
+	ErrRateLimited = errors.New("rate limited")
 	ErrUnknown     = errors.New("OUTCOME_UNKNOWN: verify the result before any retry")
 	ErrPolicy      = errors.New("Bob denied authorization; check policy and registration")
 	ErrUnavailable = errors.New("Bob unavailable or connection closed; check service and registration")
 )
+
+func requestError(r Request, code string) error {
+	switch code {
+	case codeMissing:
+		if validKey(r.Key) {
+			switch r.Op {
+			case "overwrite":
+				return fmt.Errorf("%w: %s; use 'alice set' to create it", ErrKeyNotFound, r.Key)
+			case "reveal", "delete":
+				return fmt.Errorf("%w: %s", ErrKeyNotFound, r.Key)
+			}
+		}
+	case codeExists:
+		if r.Op == "create" && validKey(r.Key) {
+			return fmt.Errorf("%w: %s; use --force to overwrite", ErrKeyExists, r.Key)
+		}
+	case codeExecutor:
+		if r.Op == "exec" && Name(r.Executor) {
+			return fmt.Errorf("%w: %s", ErrExecutor, r.Executor)
+		}
+	case codeVault:
+		return ErrVault
+	case codeExpired:
+		return ErrExpired
+	}
+	return responseError(r.Op, code)
+}
 
 func responseError(op, code string) error {
 	switch code {
@@ -22,7 +64,9 @@ func responseError(op, code string) error {
 		return ErrUnknown
 	case "denied", "authorization failed":
 		return ErrPolicy
-	case "rate limited", "capacity", "executor refused", "executor unavailable", "v4 required or invalid operation":
+	case "rate limited":
+		return ErrRateLimited
+	case "capacity", "executor refused", "executor unavailable", "v4 required or invalid operation":
 		return errors.New(code)
 	case "operation refused":
 		if op == "has" {
@@ -56,7 +100,8 @@ func Call(addr string, cfg *tls.Config, r Request, p Provider) (Response, error)
 	c.SetDeadline(time.Now().Add(140 * time.Second))
 	rd := bufio.NewReaderSize(c, 8<<20)
 	failure := ErrUnknown
-	if !r.sensitive() {
+	rule, _ := Classify(r.Op)
+	if rule.RetrySafety == SafeRead {
 		failure = ErrUnavailable
 	}
 	for step := 0; step < 2; step++ {
@@ -66,21 +111,33 @@ func Call(addr string, cfg *tls.Config, r Request, p Provider) (Response, error)
 		line, e := rd.ReadSlice('\n')
 		var out Response
 		if e != nil {
+			clear(line)
 			return Response{}, failure
 		}
-		if Decode(line, &out) != nil || out.Version != Version {
+		decodeErr := Decode(line, &out)
+		clear(line)
+		if decodeErr != nil || out.Version != Version {
+			clear(out.RevealBytes)
 			return Response{}, failure
 		}
 		if out.Error != "" {
-			return Response{}, responseError(r.Op, out.Error)
+			clear(out.RevealBytes)
+			return Response{}, requestError(r, out.Error)
+		}
+		terminal := r.Op == "reveal" && r.Target == TerminalTarget
+		if (out.RevealBytes != nil && (!terminal || step != 1 || out.Challenge != nil)) || (terminal && out.Plaintext != "") {
+			clear(out.RevealBytes)
+			return Response{}, denied
 		}
 		if out.Challenge == nil {
-			if out.Status == "" || out.Role == "human" && r.sensitive() && step == 0 || out.Role != "human" && out.Plaintext != "" {
+			badTerminal := terminal && (out.Status != "ok" || out.RevealBytes == nil)
+			if badTerminal || out.Status == "" || out.Role != Role || rule.RequiresApproval != (step == 1) || !rule.ExposesPlaintext && out.Plaintext != "" {
+				clear(out.RevealBytes)
 				return Response{}, denied
 			}
 			return out, nil
 		}
-		if step != 0 {
+		if step != 0 || !rule.RequiresApproval {
 			return Response{}, denied
 		}
 		proof, e := out.Challenge.approve(c, cfg, r, p)
@@ -94,3 +151,6 @@ func Call(addr string, cfg *tls.Config, r Request, p Provider) (Response, error)
 	}
 	return Response{}, denied
 }
+
+// OperatorError formats a classified refusal using only validated local fields.
+func OperatorError(r Request, code string) error { return requestError(r, code) }

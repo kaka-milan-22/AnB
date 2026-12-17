@@ -5,34 +5,30 @@ import (
 	"slices"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v4/internal/redact"
-	"github.com/kaka-milan-22/AnB/v4/internal/strength"
+	"github.com/kaka-milan-22/AnB/v5/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v5/internal/redact"
+	"github.com/kaka-milan-22/AnB/v5/internal/strength"
 )
 
 func (s *Service) perform(t *transaction) Response {
 	fail := Response{Error: "operation refused"}
+	unavailable := Response{Error: codeVault}
 	out := Response{Identity: t.peer.Subject.CommonName, Role: t.identity.Role, Revision: t.revision, Status: "ok"}
 	r := t.request
 	if r.Op == "status" {
 		out.Fingerprint = t.identity.Fingerprint
 		out.Rate = t.identity.Rate
-		out.Policy = t.identity.Policy
-		if t.identity.Role == "agent" {
-			sc := s.policy.Policies[t.identity.Policy]
-			out.Scope = &sc
-		}
 		if !s.keys.Unlocked() {
 			out.Status = "locked"
 		}
 		return out
 	}
 	if !s.vault.VaultExists() {
-		return fail
+		return unavailable
 	}
 	v, e := s.vault.Load()
-	if e != nil || v.Version != localvault.Version {
-		return fail
+	if e != nil || v.Version != localvault.Version || v.Secrets == nil {
+		return unavailable
 	}
 	switch r.Op {
 	case "list", "has", "metadata", "audit":
@@ -40,14 +36,11 @@ func (s *Service) perform(t *transaction) Response {
 			if r.Key != "" && r.Key != k {
 				continue
 			}
-			if t.identity.Role == "agent" && !s.policy.Policies[t.identity.Policy].contains(k) {
-				continue
-			}
 			a := v.Secrets[k]
 			m := Metadata{Key: k}
 			if r.Op == "metadata" || r.Op == "audit" {
-				m.Created = a.CreatedAt
-				m.Updated = a.UpdatedAt
+				m.Created = timestamp(a.CreatedAt)
+				m.Updated = timestamp(a.UpdatedAt)
 				m.Epoch = a.KeyEpoch
 				m.Length = a.LenBytes
 				m.Bits = a.EntropyBits
@@ -71,11 +64,19 @@ func (s *Service) perform(t *transaction) Response {
 		return out
 	case "create", "overwrite", "import", "delete":
 		if !s.keys.Unlocked() {
+			return unavailable
+		}
+		if r.Op == "create" {
+			if _, exists := v.Get(r.Key); exists {
+				return Response{Error: codeExists}
+			}
+		}
+		if r.Op == "create" && len(v.Secrets) >= 4096 {
 			return fail
 		}
 		if r.Op == "delete" {
 			if !v.Remove(r.Key) {
-				return fail
+				return Response{Error: codeMissing}
 			}
 		} else {
 			vals := r.Values
@@ -85,11 +86,14 @@ func (s *Service) perform(t *transaction) Response {
 			for k, value := range vals {
 				a, exists := v.Get(k)
 				if exists != (r.Op == "overwrite") {
+					if r.Op == "overwrite" {
+						return Response{Error: codeMissing}
+					}
 					return fail
 				}
 				packed, e := s.keys.Encrypt(k, []byte(value))
 				if e != nil {
-					return fail
+					return unavailable
 				}
 				now := time.Now().UTC().Format(time.RFC3339Nano)
 				if exists {
@@ -104,13 +108,38 @@ func (s *Service) perform(t *transaction) Response {
 				v.Set(k, a)
 			}
 		}
+		if r.Op == "create" {
+			// Account for the actual serialized ciphertext expansion.
+			size := 0
+			for _, entry := range v.Secrets {
+				size += len(entry.Value)
+			}
+			if size > 32<<20 {
+				return fail
+			}
+		}
 		if s.vault.Save(v) != nil {
-			return fail
+			return Response{Error: "OUTCOME_UNKNOWN"}
 		}
 		return out
 	}
-	if t.identity.Role != "human" || t.approval != "approved" {
+	if rule, ok := Classify(r.Op); !ok || !rule.ExposesPlaintext || t.approval != "approved" {
 		return fail
+	}
+	// Send terminal data as bytes, including non-UTF-8 entries from older
+	// Vaults. Session owns this buffer until it has written the sole response.
+	if r.Op == "reveal" && r.Target == TerminalTarget {
+		a, ok := v.Get(r.Key)
+		if !ok {
+			return Response{Error: codeMissing}
+		}
+		pt, _, _, err := s.keys.Decrypt(r.Key, a.Value)
+		if err != nil {
+			clear(pt)
+			return unavailable
+		}
+		out.RevealBytes = pt
+		return out
 	}
 	values := map[string]string{}
 	for _, k := range t.challenge.Keys {
@@ -144,4 +173,13 @@ func (s *Service) perform(t *transaction) Response {
 		return fail
 	}
 	return out
+}
+
+// Do not echo arbitrary legacy strings into global metadata.
+func timestamp(s string) string {
+	t, e := time.Parse(time.RFC3339Nano, s)
+	if e != nil {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339Nano)
 }

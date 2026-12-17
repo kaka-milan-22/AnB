@@ -14,11 +14,12 @@ struct Review: Decodable {
   let Issued, Expires: Int64
   let Revision: UInt64
   let Version: Int
+  let Environment: String
   var expiration: Date { Date(timeIntervalSince1970: Double(Expires) / 1000) }
-  var executor: Bool { Operation == "exec" || Operation == "approve" }
   var safe: Bool {
-    let fields = Keys + Namespaces + [Target, Requester, Approver]
-    return fields.allSatisfy { s in
+    if Operation == "reveal" && (Target != "Interactive Terminal" || Keys.count != 1) { return false }
+    let fields = Keys + Namespaces + [Environment, Target, Requester, Approver]
+    return Version == 401 && ["overwrite","delete","import","reveal","template","write","run","shell","read","redact","scan"].contains(Operation) && fields.allSatisfy { s in
       !s.unicodeScalars.contains { u in
         [.control, .format, .lineSeparator, .paragraphSeparator].contains(
           u.properties.generalCategory)
@@ -33,7 +34,6 @@ struct Copy {
   func l(_ cn: String, _ en: String) -> String { zh ? cn : en }
   var style: (title: String, symbol: String, color: Color, warning: String) {
     switch item.Operation {
-    case "create": return (l("创建密钥", "Create secret"), "touchid", .mint, "")
     case "overwrite":
       return (
         l("覆盖密钥", "Overwrite secret"), "exclamationmark.triangle", .orange,
@@ -46,13 +46,8 @@ struct Copy {
       )
     case "reveal":
       return (
-        l("查看密钥", "Reveal secret"), "eye", .orange,
-        l("批准后将显示明文。请确认周围环境安全。", "Plaintext will be visible on screen. Check your surroundings.")
-      )
-    case "exec", "approve":
-      return (
-        l("读取 GitHub 仓库信息", "Read GitHub repository metadata"), "network", .blue,
-        l("Bob 使用密钥发起 GitHub API GET 请求。", "Bob will use the secret for a GitHub API GET.")
+        l("查看密钥", "Reveal Secret"), "eye", .orange,
+        l("密钥将显示在当前终端，并可能保留在终端滚动历史中。", "The secret will be displayed in the current terminal and may remain in terminal scrollback.")
       )
     case "import":
       return (
@@ -69,18 +64,14 @@ struct Copy {
         l("目标进程将获得明文。", "The process will receive plaintext.")
       )
     default:
-      return (l("检查敏感内容", "Inspect sensitive content"), "checkmark.shield", .orange, item.Operation)
+      return (l("检查敏感内容", "Inspect sensitive content"), "checkmark.shield", .orange, l("将解密并检查全部密钥，输出可能包含敏感内容。", "All secrets will be decrypted for inspection. Output may be sensitive."))
     }
   }
   var destination: String {
     switch item.Target {
     case "Bob vault": return "Bob Vault"
-    case "private operator display": return l("本机屏幕", "Local display")
+    case "Interactive Terminal": return l("当前交互式终端", "Interactive Terminal")
     default:
-      let fields = item.Target.split(separator: " ")
-      if item.executor, let repo = fields.last {
-        return "\(repo)\n\(fields[item.Operation == "exec" ? 2 : 1])"
-      }
       return item.Target
     }
   }
@@ -88,10 +79,7 @@ struct Copy {
     if ["write", "template", "shell", "run", "redact", "scan", "read"].contains(item.Operation) {
       return l("批准", "Approve ") + style.title + " · " + item.Operation + " · " + item.ID.prefix(8)
     }
-    let target =
-      item.executor
-      ? String(item.Target.split(separator: " ").last ?? "")
-      : (item.Keys.count == 1 ? item.Keys[0] : l("\(item.Keys.count) 项", "\(item.Keys.count) keys"))
+    let target = (item.Keys.count == 1 ? item.Keys[0] : l("\(item.Keys.count) 项", "\(item.Keys.count) keys"))
     return l("批准\(style.title) \(target)", "Approve: \(style.title) \(target)")
   }
   var details: [(String, String)] {
@@ -105,7 +93,7 @@ struct Copy {
       ("Operation", c.Operation),
       ("Destination", c.Target), ("Challenge Expiration", iso.string(from: c.expiration)),
       ("Issued", iso.string(from: Date(timeIntervalSince1970: Double(c.Issued) / 1000))),
-      ("Protocol", "v\(c.Version)"), ("Namespaces", c.Namespaces.joined(separator: ", ")),
+      ("Wire", "\(c.Version)"), ("Namespaces", c.Namespaces.joined(separator: ", ")),
       ("Vault Snapshot", c.Snapshot), ("Bob Instance", c.Instance), ("TLS Channel", c.Channel),
       ("Certificate SHA-256", c.Fingerprint), ("Nonce", c.Nonce),
     ]
@@ -162,7 +150,7 @@ struct ApprovalView: View {
       HStack {
         Label("AnB", systemImage: "shield.lefthalf.filled").fontWeight(.semibold)
         Spacer()
-        Text(copy.l("操作授权  ·  2 / 2", "Operation approval  ·  2 / 2"))
+        Text(copy.l("操作授权", "Operation approval"))
       }.foregroundStyle(.secondary)
       VStack(spacing: 9) {
         Image(systemName: style.symbol).font(.system(size: 29, weight: .medium))
@@ -177,16 +165,16 @@ struct ApprovalView: View {
       }
       VStack(alignment: .leading, spacing: 14) {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
+          if c.Operation == "reveal" { Text(copy.l("密钥", "Key")).foregroundStyle(.secondary) }
           Image(systemName: "key.horizontal").foregroundStyle(style.color).accessibilityHidden(true)
           Text(verbatim: c.Keys.isEmpty ? copy.l("无密钥", "No keys") : c.Keys.joined(separator: "\n"))
             .font(.system(size: 14, weight: .medium, design: .monospaced)).fixedSize(
               horizontal: false, vertical: true)
           Spacer(minLength: 0)
         }.padding(14).background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
+        row(copy.l("环境", "Environment"), c.Environment)
         row(copy.l("请求者", "Requester"), c.Requester)
-        if ["write", "template", "shell", "run"].contains(c.Operation) {
-          row(copy.l("操作", "Operation"), c.Operation)
-        }
+        row(copy.l("操作", "Operation"), c.Operation == "reveal" ? style.title : c.Operation)
         if c.Approver != c.Requester { row(copy.l("批准者", "Approver"), c.Approver) }
         row(copy.l("目标", "Destination"), copy.destination)
         if seconds > 0 {

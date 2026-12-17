@@ -44,8 +44,8 @@ exec /usr/bin/env -i HOME="$HOME" PATH=/usr/bin:/bin RCLONE_CONFIG_GDRIVE_TYPE=a
 	for _, d := range []string{local, remote} {
 		must(t, os.MkdirAll(d, 0700))
 	}
-	name := func(i int) string { return fmt.Sprintf("anb-v4-bob-202001%02dT000000Z-abcdef012345.tar.age", i) }
-	protected := []string{"anb-alice-20200101T000000Z.age", "anb-v4-bob-prerestore-20200101T000000Z-abcdef012345.tar.age", "anb-v4-human-20200101T000000Z-abcdef012345.tar.age", "unrelated.age"}
+	name := func(i int) string { return fmt.Sprintf("anb-401-bob-202001%02dT000000Z-abcdef012345.tar.age", i) }
+	protected := []string{"anb-alice-20200101T000000Z.age", "anb-401-bob-prerestore-20200101T000000Z-abcdef012345.tar.age", "anb-401-human-20200101T000000Z-abcdef012345.tar.age", "unrelated.age"}
 	for _, d := range []string{local, remote} {
 		for i := 1; i <= 12; i++ {
 			must(t, os.WriteFile(filepath.Join(d, name(i)), []byte("old"), 0600))
@@ -65,7 +65,7 @@ exec /usr/bin/env -i HOME="$HOME" PATH=/usr/bin:/bin RCLONE_CONFIG_GDRIVE_TYPE=a
 	}
 	count := func(d string, n int) {
 		t.Helper()
-		found, e := filepath.Glob(filepath.Join(d, "anb-v4-bob-[0-9]*.tar.age"))
+		found, e := filepath.Glob(filepath.Join(d, "anb-401-bob-[0-9]*.tar.age"))
 		must(t, e)
 		if len(found) != n {
 			t.Fatalf("%s got %d want %d", d, len(found), n)

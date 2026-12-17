@@ -4,9 +4,12 @@ package hardware
 
 /*
 #include <stdint.h>
+int32_t anbEnclaveAvailable(void);
+int32_t anbLocalACL(void);
+int32_t anbSealedState(const char*,uint8_t*,int32_t,int32_t);
 int32_t anbReview(const char*, char*, int32_t);
 #include <stdlib.h>
-int32_t anbCryptoKit(uint8_t*, int32_t, int32_t, const uint8_t*, const char*, uint8_t*);
+int32_t anbCryptoKit(int32_t,uint8_t*, int32_t, int32_t, const uint8_t*, const char*, uint8_t*);
 */
 import "C"
 import (
@@ -14,11 +17,14 @@ import (
 	"errors"
 	"unsafe"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/access"
+	"github.com/kaka-milan-22/AnB/v5/internal/access"
 )
 
-func review(c access.Challenge) (string, error) {
-	data, e := json.Marshal(c)
+func review(c access.Challenge, environment string) (string, error) {
+	data, e := json.Marshal(struct {
+		access.Challenge
+		Environment string
+	}{c, environment})
 	if e != nil || len(data) > 32768 {
 		return "", unavailable
 	}
@@ -40,7 +46,7 @@ func review(c access.Challenge) (string, error) {
 const CryptoKitEnabled = true
 
 // A generation request is explicit. Missing state must never rotate a key.
-func sealedOperation(block []byte, create bool, digest []byte, reason string) (raw, sealed []byte, err error) {
+func sealedOperation(approval bool, block []byte, create bool, digest []byte, reason string) (raw, sealed []byte, err error) {
 	if create != (len(block) == 0) || len(block) > maxBlock || (digest != nil && (create || len(digest) != 32)) {
 		return nil, nil, unavailable
 	}
@@ -55,7 +61,7 @@ func sealedOperation(block []byte, create bool, digest []byte, reason string) (r
 	why := C.CString(reason)
 	defer C.free(unsafe.Pointer(why))
 	buf := make([]byte, 72)
-	n := int(C.anbCryptoKit((*C.uint8_t)(unsafe.Pointer(&block[0])), C.int32_t(count), C.int32_t(len(block)), hash, why, (*C.uint8_t)(unsafe.Pointer(&buf[0]))))
+	n := int(C.anbCryptoKit(C.int32_t(flag(approval)), (*C.uint8_t)(unsafe.Pointer(&block[0])), C.int32_t(count), C.int32_t(len(block)), hash, why, (*C.uint8_t)(unsafe.Pointer(&buf[0]))))
 	if n == -1 {
 		return nil, nil, ErrTouchCancelled
 	}
@@ -73,3 +79,27 @@ func sealedOperation(block []byte, create bool, digest []byte, reason string) (r
 	}
 	return buf[:n], block, nil
 }
+
+func StorageProvider() string {
+	if C.anbLocalACL() == 1 {
+		return "cryptokit-local-acl"
+	}
+	return "cryptokit"
+}
+
+func protectedState(pin string, data []byte) ([]byte, error) {
+	count := len(data)
+	if count == 0 {
+		data = make([]byte, 3*maxBlock)
+	}
+	key := C.CString(pin)
+	defer C.free(unsafe.Pointer(key))
+	n := int(C.anbSealedState(key, (*C.uint8_t)(unsafe.Pointer(&data[0])), C.int32_t(count), C.int32_t(len(data))))
+	if n <= 0 || n > len(data) || access.Digest(data[:n]) != pin {
+		clear(data)
+		return nil, errors.New("protected CryptoKit state unavailable: check enrollment, signature and Keychain access")
+	}
+	return data[:n], nil
+}
+
+func EnclaveAvailable() bool { return C.anbEnclaveAvailable() == 1 }

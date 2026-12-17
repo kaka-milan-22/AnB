@@ -4,8 +4,6 @@ package main
 import (
 	"archive/tar"
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -19,15 +17,16 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/access"
-	"github.com/kaka-milan-22/AnB/v4/internal/ca"
-	"github.com/kaka-milan-22/AnB/v4/internal/crypto"
-	"github.com/kaka-milan-22/AnB/v4/internal/keyname"
-	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v4/internal/version"
+	"github.com/kaka-milan-22/AnB/v5/internal/access"
+	"github.com/kaka-milan-22/AnB/v5/internal/ca"
+	"github.com/kaka-milan-22/AnB/v5/internal/crypto"
+	"github.com/kaka-milan-22/AnB/v5/internal/keyname"
+	"github.com/kaka-milan-22/AnB/v5/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v5/internal/version"
 	"golang.org/x/sys/unix"
 )
 
@@ -35,10 +34,9 @@ const limit = 256 << 20
 const manifestName = "MANIFEST.json"
 
 var files = map[string][]string{
-	"bob":     {"ca.crt", "server.crt", "server.key", "envelope.json", "policy.json", "policy.sha256", "vault.json"},
-	"offline": {"ca.crt", "ca.key", "envelope.json"},
-	"agent":   {"ca.crt", "client.crt", "client.key", "profile.json"},
-	"human":   {"ca.crt", "client.crt", "profile.json"},
+	"bob":      {"ca.crt", "server.crt", "server.key", "envelope.json", "policy.json", "policy.sha256", "vault.json"},
+	"offline":  {"ca.crt", "ca.key", "envelope.json"},
+	"operator": {"ca.crt", "client.crt", "profile.json"},
 }
 
 type snapshot map[string][]byte
@@ -129,18 +127,12 @@ func validate(kind string, s snapshot) error {
 	if !slices.Contains(leaf.ExtKeyUsage, usage) {
 		return errors.New("wrong certificate usage")
 	}
-	if kind == "human" {
-		key, ok := leaf.PublicKey.(*ecdsa.PublicKey)
-		if !ok || key.Curve != elliptic.P256() {
-			return errors.New("expected human P-256 leaf")
+	if kind == "operator" {
+		if !ca.OperatorLeaf(leaf) {
+			return errors.New("expected wire 401 operator certificate")
 		}
-	} else {
-		if _, e = tls.X509KeyPair(s[role+".crt"], s[role+".key"]); e != nil || ca.CheckCertificate(leaf) != nil {
-			return errors.New("invalid certificate or key mismatch")
-		}
-	}
-	if role == "client" {
 		var profile struct {
+			Version  int    `json:"version"`
 			Identity string `json:"identity"`
 			Address  string `json:"address"`
 			Server   string `json:"server"`
@@ -148,30 +140,15 @@ func validate(kind string, s snapshot) error {
 			Provider string `json:"provider"`
 			Sealed   string `json:"sealed_sha256"`
 		}
-		if access.Decode(s["profile.json"], &profile) != nil || profile.Identity != leaf.Subject.CommonName ||
-			!access.Name(profile.Identity) || profile.Address == "" || profile.Server == "" {
-			return errors.New("invalid client profile")
+		if access.Decode(s["profile.json"], &profile) != nil || profile.Version != access.Version ||
+			profile.Identity != leaf.Subject.CommonName || !access.Name(profile.Identity) ||
+			!access.Name(profile.Label) || profile.Address == "" || profile.Server == "" ||
+			(profile.Provider != "cryptokit" && profile.Provider != "cryptokit-local-acl") ||
+			!hexSize(profile.Sealed, 32) || strings.ToLower(profile.Sealed) != profile.Sealed {
+			return errors.New("invalid operator profile")
 		}
-		if kind == "agent" {
-			if profile.Label != "" || profile.Provider != "" || profile.Sealed != "" {
-				return invalid
-			}
-		} else if !access.Name(profile.Label) {
-			return invalid
-		} else {
-			switch profile.Provider {
-			case "cryptokit":
-				if !hexSize(profile.Sealed, 32) {
-					return invalid
-				}
-			case "", "secure-enclave":
-				if profile.Sealed != "" {
-					return invalid
-				}
-			default:
-				return invalid
-			}
-		}
+	} else if _, e = tls.X509KeyPair(s["server.crt"], s["server.key"]); e != nil || ca.CheckCertificate(leaf) != nil {
+		return errors.New("invalid server certificate or key mismatch")
 	}
 	if time.Now().After(leaf.NotAfter) || time.Now().After(root.NotAfter) {
 		fmt.Fprintln(os.Stderr, "WARNING: certificate expired; renew before use")

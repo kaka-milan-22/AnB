@@ -1,0 +1,28 @@
+package main
+
+import (
+ "crypto/rand"
+ "crypto/x509"
+ "crypto/x509/pkix"
+ "encoding/hex"
+ "encoding/pem"
+ "os"
+ "path/filepath"
+
+ "github.com/kaka-milan-22/AnB/v5/internal/hardware"
+ ipc "github.com/kaka-milan-22/AnB/v5/internal/signeripc"
+)
+
+// Built only by the isolated harness. No parameters and no Approval signing.
+// The temporary Keychain and all output paths are fixed at compile time.
+func fixture(){
+ d,pin,e:=hardware.FixturePair()
+ if e!=nil{os.Exit(11)}
+ der,e:=x509.CreateCertificateRequest(rand.Reader,&x509.CertificateRequest{Subject:pkix.Name{CommonName:"operator"}},d.TLS())
+ if e!=nil{os.Exit(12)}
+ pub,e:=d.ApprovalPublic()
+ if e!=nil{os.Exit(13)}
+ for name,b:=range map[string][]byte{"fixture.csr":pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE REQUEST",Bytes:der}),"pin":[]byte(pin),"approval":[]byte(hex.EncodeToString(pub))}{
+  if os.WriteFile(filepath.Join(ipc.Base,name),b,0600)!=nil{os.Exit(14)}
+ }
+}

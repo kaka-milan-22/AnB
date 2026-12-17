@@ -1,4 +1,4 @@
-module github.com/kaka-milan-22/AnB/v4
+module github.com/kaka-milan-22/AnB/v5
 
 go 1.27.5
 

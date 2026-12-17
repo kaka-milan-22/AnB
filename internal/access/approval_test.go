@@ -31,10 +31,10 @@ func (m mockApproval) Approve(c Challenge) ([]byte, error) {
 	return sig, e
 }
 
-func reveal() Request { return Request{Version: 4, Op: "reveal", Key: "dev.gh-token"} }
+func reveal() Request { return Request{Version: Version, Op: "reveal", Key: "dev.gh-token"} }
 func (h *rig) approved(t *testing.T) *transaction {
 	t.Helper()
-	tx := &transaction{peer: h.human.Certificates[0].Leaf, request: reveal(), ctx: t.Context(), id: randomID(), channel: randomID()}
+	tx := &transaction{peer: h.operator.Certificates[0].Leaf, request: reveal(), ctx: t.Context(), id: randomID(), channel: randomID()}
 	if !h.s.begin(tx) || tx.challenge == nil {
 		t.Fatal("challenge missing")
 	}
@@ -47,13 +47,13 @@ func (h *rig) approved(t *testing.T) *transaction {
 
 func TestApprovalRoundTrip(t *testing.T) {
 	h := setup(t)
-	out, e := Call(h.addr, h.human, reveal(), mockApproval{key: h.approval})
+	out, e := Call(h.addr, h.operator, reveal(), mockApproval{key: h.approval})
 	must(t, e)
 	if out.Plaintext != "synthetic-value" {
 		t.Fatal("missing approved reveal")
 	}
-	for _, p := range []Provider{nil, mockApproval{key: h.approval, deny: true}, mockApproval{key: h.human.Certificates[0].PrivateKey.(*ecdsa.PrivateKey)}} {
-		if _, e := Call(h.addr, h.human, reveal(), p); e == nil {
+	for _, p := range []Provider{nil, mockApproval{key: h.approval, deny: true}, mockApproval{key: h.operator.Certificates[0].PrivateKey.(*ecdsa.PrivateKey)}} {
+		if _, e := Call(h.addr, h.operator, reveal(), p); e == nil {
 			t.Fatal("accepted missing, declined or TLS-key signature")
 		}
 	}
@@ -88,7 +88,7 @@ func TestApprovalInvalidatedAfterSigning(t *testing.T) {
 				}
 				must(t, Apply(h.dir, encode(t, h.p)))
 			}}
-			if out, e := Call(h.addr, h.human, reveal(), p); !signed || e == nil || out.Plaintext != "" {
+			if out, e := Call(h.addr, h.operator, reveal(), p); !signed || e == nil || out.Plaintext != "" {
 				t.Fatal("stale approval accepted")
 			}
 		})

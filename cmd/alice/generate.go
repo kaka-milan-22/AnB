@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/pwgen"
+	"github.com/kaka-milan-22/AnB/v5/internal/pwgen"
 )
 
 // gen — generate random password candidates and print them. Pipe-friendly:

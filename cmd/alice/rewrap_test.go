@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v5/internal/localvault"
 )
 
 // applyRewraps must refresh KeyEpoch from the new packed prefix while leaving

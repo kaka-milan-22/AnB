@@ -1,44 +1,7 @@
-# Release acceptance checklist
+# 401 验收
 
-Run only with test identities, an isolated Bob and synthetic values. Record
-platform, binary hash, signing identity, UTC timestamp and result. Avoid
-capturing any secret or reusable proof in screenshots or logs.
+独立 signer 的设备、Docker 及 CLI 回退验收见 [验收记录](signer-acceptance.md)。
 
-## Automated
+在源码隔离目录按 README 执行完整 Go、Race、Vet 和 CryptoKit tagged 测试。internal/access 使用临时 CA、内存模拟签名、loopback mTLS、临时 Vault 和模拟 HTTP transport。检查操作矩阵、缺失 Proof、错误签名、过期、跨请求及跨操作复用、参数和快照变化、并发插入、旧 wire、吊销、配额和 OUTCOME_UNKNOWN。检查无效 Allowlist 不使用旧缓存、未授权字段和票据均拒绝。cmd/bob 使用临时材料验证密文迁移和状态锁。测试不操作生产服务。
 
-Run the README checks. The v3 harness exercises regression paths. The v4
-suite in `internal/access` tests the actual mixed chain, resumption on a
-test-only listener, policy limits, scope, CLI PTY attempts, races, restart,
-ticket consumption and cancellation. Software approval keys exist only in
-tests. `cmd/bob/access_test.go` verifies ciphertext-preserving migration and
-rejects a swapped key. Linux builds exercise the unavailable-provider stub.
-
-## Manual hardware gate — required before rollout
-
-1. On a supported Mac use an independently trusted, signed and hardened Alice
-   with its own Data Protection Keychain access group. Verify the designated
-   requirement, provisioning, code signature and entitlements. Do not grant
-   other programs group membership. Test an unsigned build and an unavailable
-   device for fail-closed behavior. Distributed Mac binaries are ad-hoc signed.
-2. Follow [witnessed registration](operations.md). Verify the TLS and approval
-   public points differ. Alter a staged CSR or a recorded SPKI in a disposable
-   copy and verify refusal. Never export private keys to test non-exportability.
-3. Run `alice --profile human status`, then `alice --profile human get dev.github-token --reveal`.
-   Check hardware authentication and a new approval with the correct requester,
-   keys, destination and expiry. Reject a prompt, wait past TTL and retry with
-   a new transaction. No rejected operation may reveal a value.
-4. Confirm authentication does not persist across operations. Test biometric
-   failure and device lock. No login-password fallback may authorize signing.
-   Test a changed biometric set on a disposable test device only, then recover
-   with a new witnessed enrollment. Verify previous leaf denial.
-5. Confirm the agent cannot write administrator paths, read service credentials,
-   use the CA, attach to Bob, change the service or access its container control
-   plane. A PTY and the human profile must never be sufficient. Test file,
-   shell and process exports only on a separate isolated operator endpoint.
-6. Exercise a minimal read-only test repository with a narrow token. Confirm
-   only status returns. Interrupt a request and reconcile results. Review the
-   log for one authorization and zero credentials. The automated transport
-   tests never contact GitHub with a user token.
-7. Rehearse encrypted backup, full restore, revocation during approval and loss
-   of a device. Compare independent latest state digests. Keep production v3
-   binaries and data unchanged until the operator accepts the cutover.
+升级测试验证旧 checkpoint 到新 Policy 的转换、吊销传递、Vault 字节相等、同代配置回退和拒绝混用。实际旧二进制整套恢复仍须在隔离环境独立演练。硬件 UI、签名、Docker 部署与外部 API 不由上述测试证明。见 [人工验收](approval-acceptance.md)。

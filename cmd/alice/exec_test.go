@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/aclrules"
+	"github.com/kaka-milan-22/AnB/v5/internal/aclrules"
 )
 
 func TestParseEnvFlagAcceptsValidEntries(t *testing.T) {

@@ -12,13 +12,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/ca"
-	"github.com/kaka-milan-22/AnB/v4/internal/keystore"
-	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v4/internal/server"
+	"github.com/kaka-milan-22/AnB/v5/internal/ca"
+	"github.com/kaka-milan-22/AnB/v5/internal/keystore"
+	"github.com/kaka-milan-22/AnB/v5/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v5/internal/server"
 	"golang.org/x/sys/unix"
 )
 
@@ -31,7 +32,6 @@ type quota struct {
 	used  int
 }
 type Service struct {
-	tickets   map[string]ticket
 	transport http.RoundTripper
 	mu        sync.Mutex
 	keys      *keystore.Store
@@ -50,7 +50,7 @@ func New(dir string, keys *keystore.Store, audit server.Emitter) (*Service, erro
 	if e != nil {
 		return nil, e
 	}
-	s := &Service{tickets: map[string]ticket{}, pending: map[string]string{}, keys: keys, vault: localvault.Open(dir), policy: p, instance: randomID(), audit: audit, limits: map[string]*quota{}, sessions: map[*tls.Conn]context.CancelFunc{}}
+	s := &Service{pending: map[string]string{}, keys: keys, vault: localvault.Open(dir), policy: p, instance: randomID(), audit: audit, limits: map[string]*quota{}, sessions: map[*tls.Conn]context.CancelFunc{}}
 	if e = CheckVault(s.vault, keys); e != nil {
 		return nil, e
 	}
@@ -105,7 +105,7 @@ func (s *Service) refresh() bool {
 	}
 	if !s.offline || valid {
 		clear(s.pending)
-		clear(s.tickets)
+
 		for c, cancel := range s.sessions {
 			cancel()
 			c.NetConn().Close()
@@ -139,27 +139,42 @@ func (s *Service) Watch(ctx context.Context) {
 }
 
 // VerifyConnection follows normal TLS validation, including on resumption.
-// Only the pinned human leaf is exempt from the ML-DSA public key rule.
+// Only the pinned operator leaf is exempt from the ML-DSA public key rule.
 func (s *Service) VerifyConnection(st tls.ConnectionState) error {
 	if len(st.VerifiedChains) == 0 || st.Version != tls.VersionTLS13 || st.CurveID != tls.X25519MLKEM768 {
-		return denied
+		return server.InvalidPeer
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f, e := Lock(s.vault.Dir, false)
 	if e != nil {
-		return denied
+		return server.PolicyUnavailable
 	}
 	defer f.Close()
 	if !s.refresh() {
-		return denied
+		return server.PolicyUnavailable
 	}
 	for _, chain := range st.VerifiedChains {
 		if len(chain) != 2 || ca.CheckCertificate(chain[1]) != nil || time.Now().Before(chain[1].NotBefore) || !time.Now().Before(chain[1].NotAfter) {
-			return denied
+			return server.InvalidPeer
 		}
 		if _, ok := s.policy.peer(chain[0], time.Now()); !ok {
-			return denied
+			// Diagnose only after the existing authorization decision has failed.
+			leaf := chain[0]
+			fp, spki := Digest(leaf.Raw), Digest(leaf.RawSubjectPublicKeyInfo)
+			id, registered := s.policy.Identities[leaf.Subject.CommonName]
+			switch {
+			case slices.Contains(s.policy.Revoked, fp) || slices.Contains(s.policy.Revoked, spki):
+				return server.Revoked
+			case !registered:
+				return server.Unregistered
+			case id.SPKI != spki:
+				return server.SPKIMismatch
+			case id.Fingerprint != fp:
+				return server.FingerprintMismatch
+			}
+
+			return server.InvalidPeer
 		}
 	}
 	return nil
@@ -177,13 +192,14 @@ func (s *Service) Session(c *tls.Conn) {
 	peer := c.ConnectionState().VerifiedChains[0][0]
 	id := randomID()
 	var r Request
-	if e != nil || Decode(line, &r) != nil || !r.valid() {
+	if e != nil || decodeRequest(line, &r) != nil {
 		s.audit("DENY", "request_id", id, "identity", peer.Subject.CommonName, "fingerprint", Digest(peer.Raw), "cause", "invalid-v4-request")
 		send(c, Response{Error: "v4 required or invalid operation"})
 		return
 	}
 	t := &transaction{request: r, peer: peer, id: id, ctx: ctx, channel: channel(c)}
 	out := s.process(t, c, reader)
+	defer clear(out.RevealBytes)
 	send(c, out)
 }
 
@@ -191,28 +207,34 @@ func send(c *tls.Conn, r Response) error {
 	r.Version = Version
 	b, e := json.Marshal(r)
 	if e != nil || len(b) >= 8<<20 {
+		clear(b)
 		return denied
 	}
-	_, e = c.Write(append(b, '\n'))
+	frame := append(b, '\n')
+	if cap(b) == len(b) {
+		clear(b)
+	}
+	defer clear(frame)
+	_, e = c.Write(frame)
 	return e
 }
 
 type transaction struct {
-	rateLimited        bool
-	origin, executorID string
-	logKeys            bool
-	channel            string
-	request            Request
-	peer               *x509.Certificate
-	id                 string
-	ctx                context.Context
-	identity           Identity
-	revision           uint64
-	approval           string
-	challenge          *Challenge
-	signature          []byte
-	consumed           bool
-	executor           Executor
+	refusal    string
+	executorID string
+	logKeys    bool
+	channel    string
+	request    Request
+	peer       *x509.Certificate
+	id         string
+	ctx        context.Context
+	identity   Identity
+	revision   uint64
+	approval   string
+	challenge  *Challenge
+	signature  []byte
+	consumed   bool
+	executor   Executor
 }
 
 func (s *Service) process(t *transaction, c *tls.Conn, reader *bufio.Reader) (out Response) {
@@ -227,15 +249,12 @@ func (s *Service) process(t *transaction, c *tls.Conn, reader *bufio.Reader) (ou
 		}
 		id := t.identity
 		provider := ""
-		if id.Role == "human" {
+		if t.approval != "" {
 			provider = "secure-enclave"
 		}
-		kv := []any{"request_id", t.id, "identity", t.peer.Subject.CommonName, "role", id.Role, "fingerprint", Digest(t.peer.Raw), "operation", t.request.Op, "policy", id.Policy, "revision", t.revision, "executor", t.executor.Kind, "approval_provider", provider, "approval_result", t.approval, "cause", out.Error}
+		kv := []any{"request_id", t.id, "identity", t.peer.Subject.CommonName, "role", id.Role, "fingerprint", Digest(t.peer.Raw), "operation", t.request.Op, "revision", t.revision, "executor", t.executor.Kind, "approval_provider", provider, "approval_result", t.approval, "cause", out.Error}
 		if t.executor.Kind != "" {
 			kv = append(kv, "executor_id", t.executorID)
-		}
-		if t.origin != "" {
-			kv = append(kv, "requester", t.origin, "ticket", t.request.Ticket)
 		}
 		if t.logKeys {
 			if t.challenge != nil {
@@ -249,8 +268,8 @@ func (s *Service) process(t *transaction, c *tls.Conn, reader *bufio.Reader) (ou
 		s.audit(kind, kv...)
 	}()
 	if !s.begin(t) {
-		if t.rateLimited {
-			out.Error = "rate limited"
+		if t.refusal != "" {
+			out.Error = t.refusal
 		}
 		return out
 	}
@@ -258,6 +277,9 @@ func (s *Service) process(t *transaction, c *tls.Conn, reader *bufio.Reader) (ou
 		defer func() { s.mu.Lock(); delete(s.pending, t.id); s.mu.Unlock() }()
 		t.approval = "denied"
 		if !authorize(t, c, reader) {
+			if time.Now().UnixMilli() >= t.challenge.Expires {
+				out.Error = codeExpired
+			}
 			return out
 		}
 	}
@@ -289,17 +311,20 @@ func (s *Service) begin(t *transaction) bool {
 		s.limits[name] = q
 	}
 	q.used++
-	t.rateLimited = q.used > id.Rate
-	if t.rateLimited || !s.policy.allows(id, t.request) {
+	if q.used > id.Rate {
+		t.refusal = "rate limited"
+		return false
+	}
+	if !s.policy.allows(id, t.request) {
+		if t.request.Op == "exec" && t.request.valid() {
+			t.refusal = codeExecutor
+		}
 		return false
 	}
 	t.logKeys = s.policy.LogKeys
 	t.executorID = t.request.Executor
 	t.executor = s.policy.Executors[t.request.Executor]
-	if t.request.Op == "approve" && !s.lookup(t, now) {
-		return false
-	}
-	if id.Role == "human" && t.request.sensitive() {
+	if rule, _ := Classify(t.request.Op); rule.RequiresApproval {
 		return s.prepare(t, now)
 	}
 	return true
@@ -311,7 +336,11 @@ func (s *Service) commit(t *transaction) Response {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		no := Response{Error: "authorization failed"}
-		f, e := Lock(s.vault.Dir, false)
+		rule, known := Classify(t.request.Op)
+		if !known || rule.RequiresApproval != (t.challenge != nil) {
+			return no
+		}
+		f, e := Lock(s.vault.Dir, rule.MutatesState)
 		if e != nil {
 			return no
 		}
@@ -324,25 +353,22 @@ func (s *Service) commit(t *transaction) Response {
 		if !ok || id != t.identity || !s.policy.allows(id, t.request) {
 			return no
 		}
-		if id.Role == "human" && t.request.sensitive() {
+		if rule.RequiresApproval {
 			nonce, registered := s.pending[t.id]
 			delete(s.pending, t.id)
-			if !registered || t.challenge == nil || nonce != t.challenge.Nonce || !s.verify(t, now) {
+			if registered && now.UnixMilli() >= t.challenge.Expires {
+				return Response{Error: codeExpired}
+			}
+			if !registered || nonce != t.challenge.Nonce || !s.verify(t, now) {
 				return no
 			}
 			t.approval = "approved"
 		}
 		t.consumed = true
-		if t.request.Op == "approve" {
-			if !s.lookup(t, now) || t.origin != t.challenge.Requester {
+		if t.request.Op == "exec" {
+			if t.executor != s.policy.Executors[t.request.Executor] || t.executorID != t.request.Executor {
 				return no
 			}
-			delete(s.tickets, t.request.Ticket)
-		}
-		if t.request.Op == "exec" && id.Role == "agent" && t.executor.Approval {
-			return s.requestApproval(t, now)
-		}
-		if t.request.Op == "exec" || t.request.Op == "approve" {
 			job = s.submit(t)
 			if job == nil {
 				return Response{Error: "executor unavailable"}

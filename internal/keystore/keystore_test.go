@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/crypto"
+	"github.com/kaka-milan-22/AnB/v5/internal/crypto"
 )
 
 // Multi-K HoldMulti round-trip: Encrypt always uses current K and emits

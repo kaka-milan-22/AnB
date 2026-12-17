@@ -41,5 +41,6 @@ jobs:
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         with:
           go-version-file: go.mod
-      - run: scripts/cryptokit.sh build -trimpath -o "$RUNNER_TEMP/alice" ./cmd/alice
-      - run: scripts/cryptokit.sh test -race ./...
+      - run: go build -trimpath -o "$RUNNER_TEMP/alice" ./cmd/alice
+      - run: scripts/cryptokit.sh signer-build "$RUNNER_TEMP/alice-signer"
+      - run: scripts/cryptokit.sh local-test -race ./...
