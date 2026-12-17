@@ -395,7 +395,15 @@ func TestLiveSnapshot(t *testing.T) {
 	admin, err := access.Lock(dir, true)
 	must(t, err)
 	reject()
-	must(t, admin.Close())
+	// A short concurrent commit can complete while the backup waits.
+	released := make(chan error, 1)
+	go func() {
+		time.Sleep(25 * time.Millisecond)
+		released <- admin.Close()
+	}()
+	_, err = readSnapshot("bob", dir, true)
+	must(t, <-released)
+	must(t, err)
 	normal, err := access.Lock(dir, false)
 	must(t, err)
 	defer normal.Close()

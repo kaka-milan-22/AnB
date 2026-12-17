@@ -160,6 +160,22 @@ func readDir(kind, dir string) (snapshot, error) {
 	return readSnapshot(kind, dir, false)
 }
 
+// Bob commits take an exclusive lock briefly. Wait only for live
+// snapshots and only before opening any member. Never retry the write.
+func snapshotLock(lock *os.File, live bool) error {
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for {
+		err := unix.Flock(int(lock.Fd()), unix.LOCK_SH|unix.LOCK_NB)
+		if !errors.Is(err, unix.EWOULDBLOCK) {
+			return err
+		}
+		if !live || !time.Now().Before(deadline) {
+			return errors.New("policy busy")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func readSnapshot(kind, dir string, live bool) (snapshot, error) {
 	if live && kind != "bob" {
 		return nil, invalid
@@ -200,8 +216,8 @@ func readSnapshot(kind, dir string, live bool) (snapshot, error) {
 			if info, err := lock.Stat(); err != nil || !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1 {
 				return nil, invalid
 			}
-			if unix.Flock(int(lock.Fd()), unix.LOCK_SH|unix.LOCK_NB) != nil {
-				return nil, errors.New("policy busy")
+			if err := snapshotLock(lock, live); err != nil {
+				return nil, err
 			}
 		} else if live || !os.IsNotExist(e) {
 			return nil, e
