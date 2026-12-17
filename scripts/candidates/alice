@@ -1,0 +1,18 @@
+#!/bin/bash -p
+# Stable launcher. The CLI manifest is changed atomically by install.sh.
+set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+base=/Library/AnB
+secure(){
+  local mode
+  [[ ! -L $1 && $(stat -f %u "$1") == 0 && $(ls -lde "$1" | wc -l) -eq 1 ]] || exit 1
+  mode=$(stat -f %Lp "$1")
+  (( (8#$mode & 0022) == 0 )) || exit 1
+}
+for f in / /Library "$base" "$base/bin" "$base/bin/alice" "$base/cli.sha256"; do secure "$f"; done
+sha=$(cat "$base/cli.sha256")
+[[ $sha =~ ^[a-f0-9]{64}$ ]] || exit 1
+cli=$base/bin/alice-$sha
+secure "$cli"
+printf '%s  %s\n' "$sha" "$cli" | shasum -a 256 -c - --quiet
+exec "$cli" "$@"

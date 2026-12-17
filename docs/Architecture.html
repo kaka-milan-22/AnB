@@ -1,6 +1,6 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AnB v4 · Trust boundaries</title>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AnB v5 · Trust boundaries</title>
 <style>
 :root{color-scheme:dark;background:#16181c;color:#e4e4e2;font:17px/1.55 system-ui}body{max-width:1080px;margin:auto;padding:6vw 5vw}
 header,footer{color:#acb6c4}h1{font-size:clamp(2rem,5vw,3.8rem);line-height:1.08;letter-spacing:-.04em;margin:.4em 0}h2{font-size:1.18rem;margin:0}
@@ -11,25 +11,22 @@ aside small{color:#d7be91}main{margin:2em 0}.boundary{text-align:center;padding:
 .trust{background:#1d2828;border:1px solid #476260;padding:1em;border-radius:18px}.trust>h2{padding:.5em .3em 1.1em;color:#b2d8cc}
 footer{border-top:1px solid #40454e;padding-top:1em}a{margin-right:1em}@media(max-width:650px){section{grid-template-columns:1fr}}
 </style>
-<header>AnB / 04 &nbsp; · &nbsp; v4.0.0</header>
-<h1>Who can use a secret?</h1>
-<p>A certificate identifies the requester. Bob decides which operation may run.</p>
+<header>AnB v5 · wire 401</header>
+<h1>一个 Identity，按操作授权</h1>
+<p>Alice CLI → 匿名管道 IPC v1 → 按需启动的 alice-signer → mTLS Wire 401 → Bob。同一 UID 下的所有调用者使用相同规则。每个环境注册一个 Identity，默认使用 prod。</p>
 <main>
 <section>
-<article><small>01 · Shared login</small><h2>Agent clients</h2><p>Shared or dedicated ML-DSA-65 file identities. A profile has no authority. Local commands, environment and terminals are untrusted.</p></article>
-<aside><small>02 · Trusted operator</small><h2>Human client</h2><p>Two Secure Enclave P-256 keys. One authenticates mTLS. The other signs the reviewed transaction after a fresh Touch ID check.</p></aside>
+<article><small>alice-signer · TLS Key</small><h2>连接时无交互</h2><p>Secure Enclave P-256，只用于 mTLS。Administrator 固定环境、CA、证书和设备绑定状态的 pin。</p></article>
+<article><small>alice-signer · Approval Key</small><h2>每次敏感操作独立签名</h2><p>signer 验证 Challenge 并在原生窗口展示操作、Key、目标和影响。明文不经 CLI Response。明确确认后使用新的 LAContext 和 Touch ID，禁止缓存或降级。</p></article>
 </section>
-<div class="boundary">↓ &nbsp; TLS 1.3 · X25519MLKEM768 · ML-DSA-65 CA &nbsp; ↓</div>
-<div class="trust">
-<h2>Bob · Separate service account or protected host</h2>
-<section>
-<article><small>03 · Registration</small><h2>Verify every connection</h2><p>Match the verified chain, CN, exact certificate, SPKI and active role. Check current policy again on every request.</p></article>
-<article><small>04 · Authorization</small><h2>Commit once</h2><p>Check scope, operation, budget and revision. Bind human approval to the TLS channel, vault snapshot and exact request. Consume under lock.</p></article>
-<article><small>05 · Storage</small><h2>Authoritative vault</h2><p>Only Bob mutates encrypted records. Agent inserts cannot overwrite. Neither client can submit ciphertext for decryption.</p></article>
-<article><small>06 · Execution</small><h2>Fixed consumer</h2><p>Send a repository metadata GET outside the authorization lock. Return status only. Cancel revoked work and record uncertain outcomes.</p></article>
-</section>
-</div>
-<div class="boundary">↑ &nbsp; Protected administration · Offline CA · Monotonic policy revisions</div>
-<aside><h2>Limits</h2><p>Same-UID files cannot isolate agents. A compromised operator endpoint can expose values. P-256 authentication lacks post-quantum signature security. Restore requires an independent latest checkpoint.</p></aside>
+<div class="boundary">TLS 1.3 · X25519MLKEM768 · 每条连接一次操作</div>
+<div class="trust"><h2>Bob 验证证书、Policy 与操作分类</h2><section>
+<article><small>Level 0</small><h2>查询与普通新增</h2><p>全局 Metadata。create 只插入新项，保护系统 namespace 和 Executor Key。gen 仅在 Alice 本地运行。</p></article>
+<article><small>Allowlist</small><h2>exec 只接收 ID</h2><p>只执行已登记的固定 GitHub 请求，仅返回状态。未命中或异常直接拒绝，没有 Touch ID 旁路。</p></article>
+<article><small>Level 1</small><h2>验证单次 Approval</h2><p>绑定连接、Identity、操作、目标、参数、Nonce、有效期、Policy revision 和 Vault 快照。提交前重新验证，消费即失效。</p></article>
+<article><small>Vault</small><h2>保持原有加密格式</h2><p>Bob 持有密文和解密能力。写入加锁，核对 revision 后原子替换。连接中断需核对实际结果。</p></article>
+</section></div>
+<div class="boundary">Administrator · 独立控制台和受保护的管理材料</div>
+<aside><small>Level 2</small><h2>管理能力不进入 Alice RPC</h2><p>证书、注册、撤销、Policy、Allowlist、Key rotation、迁移及信任根均由管理员处理。未知操作拒绝。</p></aside>
 </main>
-<footer><a href="v4/ADR-001.md">Threat model</a><a href="v4/configuration.md">Protocol</a><a href="v4/operations.md">Migration</a><a href="v4/acceptance.md">Acceptance</a></footer></html>
+<footer><a href="../SECURITY.md">Threat Model</a><a href="v4/ADR-001.md">授权矩阵</a><a href="v4/operations.md">Migration 与 Rollback</a></footer></html>

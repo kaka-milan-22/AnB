@@ -11,12 +11,11 @@ import (
 	"maps"
 	"os"
 	"slices"
-	"strings"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/keyname"
-	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v4/internal/redact"
+	"github.com/kaka-milan-22/AnB/v5/internal/keyname"
+	"github.com/kaka-milan-22/AnB/v5/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v5/internal/redact"
 )
 
 type Proof struct {
@@ -27,7 +26,7 @@ type Proof struct {
 
 func channel(c *tls.Conn) string {
 	st := c.ConnectionState()
-	b, e := st.ExportKeyingMaterial("EXPORTER-AnB-v4-approval", nil, 32)
+	b, e := st.ExportKeyingMaterial("EXPORTER-AnB-401-approval", nil, 32)
 	if e != nil {
 		return ""
 	}
@@ -47,16 +46,18 @@ func canonical(v any) []byte {
 }
 
 func (c Challenge) signingDigest() [32]byte {
-	return sha256.Sum256(append([]byte("AnB/v4/operation-approval\x00"), canonical(c)...))
+	return sha256.Sum256(append([]byte("AnB/401/operation-approval\x00"), canonical(c)...))
 }
 
 func (r Request) target() string {
 	switch r.Op {
 	case "template", "write":
 		return "file 0600 " + r.Target
-	case "exec", "approve":
-		return "Bob executor " + r.Executor
+
 	case "reveal":
+		if r.Target == TerminalTarget {
+			return TerminalTarget
+		}
 		return "private operator display"
 	case "shell", "run":
 		return "operator process " + string(canonical(r.Args))
@@ -67,7 +68,7 @@ func (r Request) target() string {
 	}
 }
 
-func (r Request) keyList(x Executor, v *localvault.Vault) []string {
+func (r Request) keyList(v *localvault.Vault) []string {
 	switch r.Op {
 	case "template", "write":
 		return redact.ExtractPlaceholders(r.Value)
@@ -75,8 +76,7 @@ func (r Request) keyList(x Executor, v *localvault.Vault) []string {
 		return slices.Sorted(maps.Keys(v.Secrets))
 	case "import":
 		return slices.Sorted(maps.Keys(r.Values))
-	case "exec", "approve":
-		return []string{x.Key}
+
 	default:
 		return []string{r.Key}
 	}
@@ -84,27 +84,27 @@ func (r Request) keyList(x Executor, v *localvault.Vault) []string {
 
 func (s *Service) prepare(t *transaction, now time.Time) bool {
 	data, e := os.ReadFile(s.vault.VaultPath())
-	if e != nil {
-		return false
-	}
 	var v localvault.Vault
-	if Decode(data, &v) != nil {
+	if e != nil || Decode(data, &v) != nil || v.Version != localvault.Version || v.Secrets == nil || !s.keys.Unlocked() {
+		t.refusal = codeVault
 		return false
 	}
 	r := t.request
+	// The caller has already passed peer, rate, policy and isolation checks.
+	// This is only a preflight. Commit still checks the signed snapshot and key.
+	switch r.Op {
+	case "reveal", "overwrite", "delete":
+		if _, present := v.Get(r.Key); !present {
+			t.refusal = codeMissing
+			return false
+		}
+	}
 	name := t.peer.Subject.CommonName
 	c := &Challenge{Version: Version, Instance: s.instance, ID: t.id, Nonce: randomID(), Requester: name, Approver: name, Fingerprint: t.identity.Fingerprint, Operation: r.Op, Target: r.target(), Parameters: hash(r), Snapshot: Digest(data), Revision: t.revision, Issued: now.UnixMilli(), Expires: now.Add(time.Duration(s.policy.TTL) * time.Second).UnixMilli(), Channel: t.channel}
-	c.Keys = r.keyList(t.executor, &v)
+	c.Keys = r.keyList(&v)
 	for _, k := range c.Keys {
 		ns, _ := keyname.Split(k)
 		c.Namespaces = append(c.Namespaces, ns)
-	}
-	if r.Op == "approve" {
-		c.Requester = t.origin
-		c.Target = "Brokered " + t.executorID + " ticket " + r.Ticket
-	}
-	if r.Op == "exec" || r.Op == "approve" {
-		c.Target += " github.com/" + t.executor.Repo
 	}
 	if len(c.Keys) > 256 || c.Channel == "" || len(canonical(c)) > 32768 {
 		return false
@@ -130,7 +130,7 @@ func authorize(t *transaction, c *tls.Conn, reader *bufio.Reader) bool {
 
 func (s *Service) verify(t *transaction, now time.Time) bool {
 	c := t.challenge
-	if c == nil || c.Version != Version || c.ID != t.id || c.Instance != s.instance || c.Channel != t.channel || c.Revision != s.policy.Revision || c.Approver != t.peer.Subject.CommonName || (c.Requester != c.Approver && t.request.Op != "approve") || c.Fingerprint != t.identity.Fingerprint || c.Operation != t.request.Op || c.Parameters != hash(t.request) || now.UnixMilli() < c.Issued || now.UnixMilli() >= c.Expires {
+	if c == nil || c.Version != Version || c.ID != t.id || c.Instance != s.instance || c.Channel != t.channel || c.Revision != s.policy.Revision || c.Approver != t.peer.Subject.CommonName || c.Requester != c.Approver || !c.matches(t.request) || c.Fingerprint != t.identity.Fingerprint || now.UnixMilli() < c.Issued || now.UnixMilli() >= c.Expires {
 		return false
 	}
 	data, e := os.ReadFile(s.vault.VaultPath())
@@ -145,7 +145,7 @@ func (s *Service) verify(t *transaction, now time.Time) bool {
 	return ecdsa.VerifyASN1(pub, h[:], t.signature)
 }
 
-var ErrExpired = errors.New("challenge expired; start a new request")
+var ErrExpired = errors.New("approval expired")
 
 // SigningDigest derives the exact bytes that Bob verifies from the same
 // structured challenge used for the review. No caller-supplied digest.
@@ -158,7 +158,7 @@ type Provider interface {
 }
 
 // Check the human-readable fields independently of Parameters. Bob supplies
-// the executor mapping and the key set of whole-vault scans.
+// the key set of whole-vault scans.
 func (c Challenge) matches(r Request) bool {
 	if c.Operation != r.Op || c.Parameters != hash(r) || c.Revision == 0 || len(c.Keys) != len(c.Namespaces) || len(c.Keys) > 256 {
 		return false
@@ -169,17 +169,6 @@ func (c Challenge) matches(r Request) bool {
 			return false
 		}
 	}
-	if r.Op == "approve" || r.Op == "exec" {
-		parts := strings.Split(c.Target, " ")
-		repo := parts[len(parts)-1]
-		if len(c.Keys) != 1 || !strings.HasPrefix(repo, "github.com/") || !repoRE.MatchString(strings.TrimPrefix(repo, "github.com/")) {
-			return false
-		}
-		if r.Op == "exec" {
-			return c.Target == r.target()+" "+repo
-		}
-		return len(parts) == 5 && Name(parts[1]) && c.Target == "Brokered "+parts[1]+" ticket "+r.Ticket+" "+repo
-	}
 	if c.Target != r.target() {
 		return false
 	}
@@ -187,17 +176,18 @@ func (c Challenge) matches(r Request) bool {
 	case "redact", "read", "scan":
 		return true
 	default:
-		return slices.Equal(c.Keys, r.keyList(Executor{}, nil))
+		return slices.Equal(c.Keys, r.keyList(nil))
 	}
 }
 
 func (c Challenge) approve(conn *tls.Conn, profile *tls.Config, r Request, p Provider) (Proof, error) {
-	if p == nil || len(profile.Certificates) != 1 || !r.sensitive() {
+	rule, ok := Classify(r.Op)
+	if p == nil || len(profile.Certificates) != 1 || !ok || !rule.RequiresApproval {
 		return Proof{}, denied
 	}
 	leaf := profile.Certificates[0].Leaf
 	now := time.Now().UnixMilli()
-	if leaf == nil || c.Version != Version || c.Approver != leaf.Subject.CommonName || (c.Approver != c.Requester && r.Op != "approve") || c.Fingerprint != Digest(leaf.Raw) || !fpRE.MatchString(c.Nonce) || !fpRE.MatchString(c.Instance) || c.Channel == "" || c.Channel != channel(conn) || !c.matches(r) || !Name(c.Requester) || !fpRE.MatchString(c.ID) || !fpRE.MatchString(c.Snapshot) || c.Issued > now+2000 || c.Expires-c.Issued > 120000 || c.Expires <= c.Issued {
+	if leaf == nil || c.Version != Version || c.Approver != leaf.Subject.CommonName || c.Approver != c.Requester || c.Fingerprint != Digest(leaf.Raw) || !fpRE.MatchString(c.Nonce) || !fpRE.MatchString(c.Instance) || c.Channel == "" || c.Channel != channel(conn) || !c.matches(r) || !Name(c.Requester) || !fpRE.MatchString(c.ID) || !fpRE.MatchString(c.Snapshot) || c.Issued > now+2000 || c.Expires-c.Issued > 120000 || c.Expires <= c.Issued {
 		return Proof{}, denied
 	}
 	if now >= c.Expires {

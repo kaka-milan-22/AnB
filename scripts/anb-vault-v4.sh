@@ -12,7 +12,7 @@ anb-vault-v4.sh verify  KIND FILE.age [-i IDENTITY ...] [--sha256 DIGEST]
 anb-vault-v4.sh restore KIND FILE.age --sha256 DIGEST (--dir NEW_DIR | --new-volume) [-i IDENTITY ...]
 anb-vault-v4.sh list [-o BACKUP_DIR]
 
-KIND: bob, offline, agent, human. Docker volumes support bob only.
+KIND: bob, offline, operator. Docker volumes support bob only.
 Use --container for live Bob. Stop writers for --dir and --volume. No automatic stop, start or restore in place.
 Uploads encrypted backups to ANB_BACKUP_REMOTE (opt in).
 --no-upload or an empty ANB_BACKUP_REMOTE disables upload. Keep 10 per kind
@@ -37,7 +37,7 @@ keep=10
 remote=${ANB_BACKUP_REMOTE:-}
 if [[ $action != list ]]; then
   kind=${1:?missing KIND}; shift
-  case $kind in bob|offline|agent|human) ;; *) die "unknown kind";; esac
+  case $kind in bob|offline|operator) ;; *) die "unknown kind";; esac
   if [[ $action != backup ]]; then file=${1:?missing archive}; shift; fi
 fi
 while (($#)); do
@@ -57,7 +57,7 @@ while (($#)); do
   esac
 done
 if [[ $action == list ]]; then
-  for f in "$out"/anb-v4-*.tar.age; do [[ -f $f ]] && printf '%s\n' "$f"; done
+  for f in "$out"/anb-401-*.tar.age; do [[ -f $f ]] && printf '%s\n' "$f"; done
   exit 0
 fi
 for tool in age shasum; do command -v "$tool" >/dev/null || die "missing $tool"; done
@@ -196,7 +196,7 @@ capture(){
 # Only consider the exact v4 filename grammar in the current flat directory.
 # Count this upload first so a second run in the same second cannot prune itself.
 expired_names(){
-  local name found=0 pattern="^anb-v4-${kind}-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{12}\\.tar\\.age$"
+  local name found=0 pattern="^anb-401-${kind}-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{12}\\.tar\\.age$"
   local LC_ALL=C
   while IFS= read -r name; do
     [[ $name =~ $pattern ]] || continue
@@ -242,7 +242,7 @@ publish(){
     fi
   fi
   if [[ $keep != 0 ]]; then
-    for f in "$out"/anb-v4-"$kind"-*.tar.age; do
+    for f in "$out"/anb-401-"$kind"-*.tar.age; do
       [[ -f $f && ! -L $f && $f != *$'\n'* ]] || continue
       printf '%s\n' "${f##*/}"
     done > "$tmp/local"
@@ -257,7 +257,7 @@ if [[ $action == backup ]]; then
   if [[ $mode == pack-live ]]; then check_live; fi
   [[ -s $pending ]] || die 'empty archive'
   h=$(shasum -a 256 < "$pending"); h=${h%% *}
-  archive="$out/anb-v4-$kind-$(date -u +%Y%m%dT%H%M%SZ)-${h:0:12}.tar.age"
+  archive="$out/anb-401-$kind-$(date -u +%Y%m%dT%H%M%SZ)-${h:0:12}.tar.age"
   ln "$pending" "$archive"
   printf '%s  %s\n' "$h" "$archive"
   publish

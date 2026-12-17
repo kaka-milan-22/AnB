@@ -1,115 +1,34 @@
-# Configuration and wire reference
+# Policy 与 wire 401
 
-## Policy
+编码为 major × 100 + generation。401 表示 v4 的第 1 代新协议，与产品 SemVer v4.0.1 无关。原 wire 4 使用独立的旧 Schema。Profile、请求、响应、Challenge、Proof、Policy 和专用 operator 证书标记必须匹配，新旧组合直接失败。Vault 格式仍为 1。Policy revision 是独立、单调递增的安装序号。
 
-Use this template only after replacing the uppercase pin placeholders with
-independently verified public values. The placeholder policy intentionally fails validation.
+## 最小 Policy 模板
+
+下方占位符必须替换为独立验证的公开值。新部署可设置空 executors 对象。旧环境升级必须按 [迁移步骤](operations.md) 保留全部吊销记录。
 
 ```json
 {
-  "version": 4, "revision": 1, "default": "deny",
-  "ttl_seconds": 30, "log_keys": false, "revoked": [],
+  "version": 401,
+  "revision": 1,
+  "default": "deny",
   "identities": {
     "operator": {
-      "role": "human", "sha256": "HUMAN_CERT_HASH",
-      "spki_sha256": "HUMAN_TLS_SPKI_HASH",
-      "approval_key": "HUMAN_APPROVAL_POINT", "rate_limit": 60
-    },
-    "agent-default": {
-      "role": "agent", "sha256": "AGENT_CERT_HASH",
-      "spki_sha256": "AGENT_SPKI_HASH",
-      "policy": "development", "rate_limit": 20
-    }
-  },
-  "policies": {
-    "development": {
-      "namespaces": ["dev"], "key_prefixes": ["github-", "scratch-"],
-      "operations": ["metadata", "create", "exec"],
-      "executors": ["github-read"]
+      "role": "operator",
+      "spki_sha256": "<TLS SPKI SHA-256>",
+      "sha256": "<leaf DER SHA-256>",
+      "approval_key": "<uncompressed P-256 point in hex>",
+      "rate_limit": 60
     }
   },
   "executors": {
-    "github-read": {
-      "kind": "github-read", "repo": "owner/repository",
-      "key": "dev.github-token", "require_approval": true
-    }
-  }
+    "github-api": {"kind":"github-read","key":"dev.github-token","repo":"owner/repository"}
+  },
+  "revoked": []
 }
 ```
 
-`bob policy-check FILE` validates syntax, pins and references offline.
-`bob policy-apply --dir SERVICE FILE` requires a separate administrator console
-and password. Review the exact revision and both human keys on that console.
-The initial revision must be positive. Increment it even for a key-only change.
-Never edit the installed pair directly. A failed checkpoint update blocks use.
-`bob revoke --dir SERVICE NAME` removes the registration and retains the exact
-leaf hash. Renewal requires listing the old leaf hash under `revoked`. Keep all
-previous revocations. The last identity can be removed. Recovery uses the offline administrator.
+identities 的唯一名称必须等于证书 CN。role 固定为 operator。TLS 和 Approval 公钥不能相同。指纹为小写 hex。每分钟共享配额 1–10000。ttl_seconds 默认 30，最大 120。isolated_console 默认 false，属于 Identity 字段。log_keys 默认 false，属于顶层字段。删除 executors 字段、损坏 checkpoint、重复字段、null、旧 require_approval、非法 repo 或未知字段都会关闭授权。最多 128 个 Executor。更新通过 bob policy-apply，精确字节摘要由 policy.sha256 固定。独立保护这两个文件，禁止在线手改。
 
-Names are lowercase alphanumeric with interior hyphens. Use at most 64 characters
-for an identity. Certificate and SPKI pins are lowercase SHA-256 hex of DER.
-Approval keys are 65-byte uncompressed SEC1 P-256 points in hex. Rates are
-1–10000 requests per fixed minute per identity, reset at restart. TTL defaults
-to 30 seconds and is capped at 120. Unknown fields, nulls, duplicate members,
-missing roles, unrecognized operations and empty grant scopes fail closed.
+## 业务规则
 
-**Scope** requires a match in each dimension. A key must have a listed namespace
-AND its short name must begin with a listed literal prefix AND the operation must
-be granted. Bare names use `default`. Canonical wire form omits `default.`.
-Multiple namespaces and prefixes form a cross product. Use separate policies for
-different combinations. Metadata covers list, has, get and audit. Create cannot
-replace an entry or populate a reserved executor key. Grant create only in a key
-space where new names cannot be mistaken for trusted credentials.
-An exec grant additionally requires the exact executor ID and a matching key scope.
-Use empty executor lists for metadata-only policies. The boolean
-`require_approval` is mandatory. Set false only after explicit review.
-Use `isolated_console: true` only on a human identity enrolled on an independent
-trusted endpoint for file export, arbitrary commands and redaction.
-
-## Protocol
-
-Newline-delimited UTF-8 JSON over mutually verified TLS. One logical request
-per connection. Request frame at most 1 MiB including newline, response below
-8 MiB. No v3 upgrade negotiation or automatic retries. The explicit version
-must be 4. A v3 request fails the version/operation checks even with a currently
-authorized client. Unknown certificates fail before application dispatch.
-Examples omit the newline.
-
-```json
-{"version":4,"op":"metadata","key":"dev.github-token"}
-```
-
-```json
-{"version":4,"op":"exec","executor":"github-read"}
-```
-
-Bob issues a connection-bound challenge for sensitive human requests.
-The transcript uses RFC 8785 canonical JSON, SHA-256 and ECDSA ASN.1 DER.
-The signature input is `AnB/v4/operation-approval` followed by a NUL byte
-and the canonical Challenge object. `Parameters` hashes the typed request,
-`Snapshot` hashes the exact vault bytes, and `Channel` hashes the 32-byte
-TLS exporter with label `EXPORTER-AnB-v4-approval`. Times use Unix milliseconds.
-Bob also binds the random 256-bit nonce, instance, ID, requester, approver,
-certificate fingerprint, operation, target, keys, namespaces and revision.
-See [wire types](https://github.com/kaka-milan-22/AnB/blob/v4.0.0/internal/access/protocol.go) and [proof handling](https://github.com/kaka-milan-22/AnB/blob/v4.0.0/internal/access/approval.go).
-Only the signature and matching ID go back with version 4. A declined prompt
-closes the connection. A change to the vault while the operator reviews fails
-the comparison. Start a new request after reviewing the changes.
-
-For a brokered operation the agent receives an opaque ticket valid for two
-minutes. The human runs `alice --profile human approve TICKET` on an independent
-connection. Bob resolves the original identity and fixed operation, rechecks
-both identities and consumes the ticket once. The human receives only the
-controlled result. The requester receives no human session or secret.
-
-The compiled executor only requests [GET /repos/{owner}/{repo}](https://docs.github.com/en/rest/repos/repos#get-a-repository)
-on api.github.com. It returns `accessible` on 200. No child, argument list,
-user URL, proxy, redirect, response body, log of headers or temporary file.
-The timeout is eight seconds. The service limits live sessions to 64 and
-in-progress handshakes to 16. Provision external CPU and memory limits.
-
-Structured audit events go to stderr in UTC. Successful and rejected operations
-include the request ID, identity, role, leaf fingerprint, operation, policy,
-revision, executor, approval outcome and cause. Invalid frames omit untrusted
-payloads. TLS failures can lack an identity. Key names are disabled by default.
-Do not log challenge bodies, values, proofs, environment or credentials.
+普通 namespace 无需配置。名称由一或两个小写 ASCII 字母、数字和内部连字符组成的分量构成，以一个点分隔，整名最多 128 字节。禁止 create 使用显式 default 前缀、路径、大小写别名及 Unicode。保留 system、sys、admin、anb、executor、internal、policy、root namespace 和所有 Executor 引用。单值最多 65536 字节。create 在已有 4096 项或插入后密文总字节超过 32 MiB 时拒绝。import 单次最多 128 项，碰撞时整个请求失败。请求帧小于 1 MiB。全库扫描审批最多 256 个 Key，Challenge 最大 32 KiB，超限拒绝。

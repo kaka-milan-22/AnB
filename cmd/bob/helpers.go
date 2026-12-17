@@ -1,11 +1,10 @@
 package main
 
 import (
-	"crypto/tls"
 	"flag"
 	"fmt"
 	"golang.org/x/sys/unix"
-	"net"
+
 	"os"
 	"strings"
 )
@@ -37,10 +36,6 @@ func splitCSV(s string) []string {
 		}
 	}
 	return out
-}
-
-func tlsListen(addr string, cfg *tls.Config) (net.Listener, error) {
-	return tls.Listen("tcp", addr, cfg)
 }
 
 // Lock the directory inode across the entire envelope read/modify/write.

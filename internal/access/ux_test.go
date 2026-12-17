@@ -11,10 +11,10 @@ import (
 	"time"
 )
 
-func TestAmbiguousHasAndDeniedScope(t *testing.T) {
+func TestAmbiguousHasAndGlobalMetadata(t *testing.T) {
 	h := setup(t)
 	has := func(k string) error {
-		_, e := Call(h.addr, h.agent, Request{Version: 4, Op: "has", Key: k}, nil)
+		_, e := Call(h.addr, h.operator, Request{Version: Version, Op: "has", Key: k}, nil)
 		return e
 	}
 	must(t, has("dev.gh-token"))
@@ -22,11 +22,7 @@ func TestAmbiguousHasAndDeniedScope(t *testing.T) {
 	if e == nil || !strings.Contains(e.Error(), "无法确认密钥是否存在") || !strings.Contains(e.Error(), "operation refused") || errors.Is(e, ErrPolicy) {
 		t.Fatal(e)
 	}
-	for _, k := range []string{"prod.gh-token", "prod.gh-absent"} {
-		if e := has(k); e != ErrPolicy {
-			t.Fatal(e)
-		}
-	}
+	must(t, has("prod.gh-token"))
 	if responseError("create", "OUTCOME_UNKNOWN") != ErrUnknown || strings.Contains(responseError("has", "sensitive detail").Error(), "sensitive detail") {
 		t.Fatal("unsafe error classification")
 	}
@@ -34,8 +30,8 @@ func TestAmbiguousHasAndDeniedScope(t *testing.T) {
 
 func TestReviewBinding(t *testing.T) {
 	h := setup(t)
-	req := Request{Version: 4, Op: "create", Key: "dev.gh-new", Value: "synthetic-value"}
-	c := dial(t, h, h.human)
+	req := Request{Version: Version, Op: "overwrite", Key: "dev.gh-token", Value: "synthetic-value"}
+	c := dial(t, h, h.operator)
 	out, e := round(c, encode(t, req))
 	must(t, e)
 	if out.Challenge == nil {
@@ -64,17 +60,17 @@ func TestReviewBinding(t *testing.T) {
 	}
 }
 
-func TestHumanConnectionCannotBeShared(t *testing.T) {
+func TestOneOperationPerConnection(t *testing.T) {
 	h := setup(t)
 	cache := tls.NewLRUClientSessionCache(2)
-	for _, cfg := range []*tls.Config{h.human, h.agent} {
+	for _, cfg := range []*tls.Config{h.operator, h.operator} {
 		client := cfg.Clone()
 		client.ClientSessionCache = cache
 		c := dial(t, h, client)
 		if c.ConnectionState().DidResume {
 			t.Fatal("session reused")
 		}
-		req := encode(t, Request{Version: 4, Op: "status"})
+		req := encode(t, Request{Version: Version, Op: "status"})
 		out, e := round(c, req)
 		must(t, e)
 		if out.Identity != cfg.Certificates[0].Leaf.Subject.CommonName {
@@ -92,7 +88,7 @@ func TestIdleTLSExpires(t *testing.T) {
 	}
 	t.Parallel()
 	h := setup(t)
-	c := dial(t, h, h.human)
+	c := dial(t, h, h.operator)
 	must(t, c.SetDeadline(time.Now().Add(22*time.Second)))
 	start := time.Now()
 	var b [1]byte
@@ -108,7 +104,7 @@ func TestReviewErrorPreserved(t *testing.T) {
 	h := setup(t)
 	for _, msg := range []string{"cancelled", "biometry unavailable"} {
 		reason := errors.New(msg)
-		out, e := Call(h.addr, h.human, reveal(), cancelledReview{reason})
+		out, e := Call(h.addr, h.operator, reveal(), cancelledReview{reason})
 		if !errors.Is(e, reason) || out.Plaintext != "" {
 			t.Fatal(e)
 		}
@@ -126,17 +122,17 @@ func (s *countingTLS) Sign(r io.Reader, b []byte, opts crypto.SignerOpts) ([]byt
 }
 func TestIndependentSignatureCounts(t *testing.T) {
 	h := setup(t)
-	cert := &h.human.Certificates[0]
+	cert := &h.operator.Certificates[0]
 	signer := &countingTLS{Signer: cert.PrivateKey.(crypto.Signer)}
 	cert.PrivateKey = signer
 	approvals := 0
 	p := mockApproval{key: h.approval, before: func() { approvals++ }}
 	for i, op := range []string{"status", "list", "metadata", "reveal"} {
-		r := Request{Version: 4, Op: op}
+		r := Request{Version: Version, Op: op}
 		if i >= 2 {
 			r.Key = "dev.gh-token"
 		}
-		_, e := Call(h.addr, h.human, r, p)
+		_, e := Call(h.addr, h.operator, r, p)
 		must(t, e)
 		if signer.signatures.Load() != int32(i+1) || approvals != i/3 {
 			t.Fatalf("%s: TLS=%d approval=%d", op, signer.signatures.Load(), approvals)

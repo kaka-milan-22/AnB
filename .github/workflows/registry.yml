@@ -6,7 +6,7 @@ env:
   IMAGE: ghcr.io/kaka-milan-22/anb-bob
 jobs:
   native:
-    if: github.ref == 'refs/tags/v4.0.0'
+    if: github.ref == 'refs/tags/v5.0.0'
     strategy:
       fail-fast: false
       matrix:
@@ -31,16 +31,38 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          test "$(git describe --exact-match HEAD)" = v4.0.0
+          test "$(git describe --exact-match HEAD)" = v5.0.0
           git merge-base --is-ancestor HEAD origin/main
           test "$(go env GOARCH)" = "$ARCH"
           go mod verify
           go install filippo.io/age/cmd/...@v1.4.0
           mkdir "$RUNNER_TEMP/context"
           CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/context/bob" ./cmd/bob
-          "$RUNNER_TEMP/context/bob" version | grep -F 'bob v4.0.0 (commit '
+          "$RUNNER_TEMP/context/bob" version | grep -F 'bob v5.0.0 (commit '
           sha256sum "$RUNNER_TEMP/context/bob"
+          test "$(ls -A "$RUNNER_TEMP/context")" = bob
+          test ! -L "$RUNNER_TEMP/context/bob"
+          base=$(awk '/^FROM / {print $2}' deploy/Dockerfile)
+          [[ $base =~ @sha256:[0-9a-f]{64}$ ]]
+          docker pull "$base"
           docker build --provenance=false -t local-bob -f deploy/Dockerfile "$RUNNER_TEMP/context"
+          docker image inspect "$base" local-bob | jq -e '
+            .[0] as $base | .[1] as $app |
+            ($app.RootFS.Layers[:-1] == $base.RootFS.Layers) and
+            ($app.Config.Env == $base.Config.Env) and
+            ($app.Config.User == "65532:65532") and
+            ($app.Config.Entrypoint == ["/bob"]) and
+            ($app.Config.Cmd == ["serve","--dir","/state","--addr",":8443"])'
+          for img in "$base" local-bob; do
+            cid=$(docker create --network none "$img" /bob)
+            docker export "$cid" | tar -tf - | LC_ALL=C sort > "$RUNNER_TEMP/files-$cid"
+            docker rm "$cid"
+            if [[ $img == "$base" ]]; then
+              { cat "$RUNNER_TEMP/files-$cid"; echo bob; } | LC_ALL=C sort > "$RUNNER_TEMP/expected"
+            else
+              cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/files-$cid"
+            fi
+          done
           scripts/check-image.sh local-bob
       - name: Push tested platform image
         env:
@@ -68,13 +90,13 @@ jobs:
         run: |
           set -euo pipefail
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker buildx imagetools create -t "$IMAGE:4.0.0" -t "$IMAGE:4" -t "$IMAGE:latest" \
+          docker buildx imagetools create -t "$IMAGE:5.0.0" -t "$IMAGE:5" -t "$IMAGE:latest" \
             "$IMAGE:build-$GITHUB_RUN_ID-amd64" "$IMAGE:build-$GITHUB_RUN_ID-arm64"
-          for tag in 4.0.0 4 latest; do
+          for tag in 5.0.0 5 latest; do
             docker buildx imagetools inspect --raw "$IMAGE:$tag" > "$tag.json"
           done
-          cmp 4.0.0.json 4.json
-          cmp 4.json latest.json
+          cmp 5.0.0.json 5.json
+          cmp 5.json latest.json
           index=sha256:$(sha256sum latest.json | cut -d' ' -f1)
           docker buildx imagetools inspect "$IMAGE@$index"
           echo "digest=$index" >> "$GITHUB_OUTPUT"
@@ -118,5 +140,5 @@ jobs:
           echo "PULLED linux/$arch $local_id"
           test "$local_id" = "$config" || test "$local_id" = "$digest" || test "$local_id" = "$index"
           echo "linux/$arch $local_id" >> scripts/trusted-images.txt
-          docker run --rm --network none "$ref" version | grep -F "bob v4.0.0 (commit $(git rev-parse --short=12 HEAD),"
+          docker run --rm --network none "$ref" version | grep -F "bob v5.0.0 (commit $(git rev-parse --short=12 HEAD),"
           ANB_TEST_DEFAULT_PINS=1 scripts/check-image.sh "$ref"

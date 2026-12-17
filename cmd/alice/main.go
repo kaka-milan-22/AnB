@@ -16,12 +16,12 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/aclrules"
-	"github.com/kaka-milan-22/AnB/v4/internal/client"
-	"github.com/kaka-milan-22/AnB/v4/internal/crypto"
-	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v4/internal/term"
-	"github.com/kaka-milan-22/AnB/v4/internal/version"
+	"github.com/kaka-milan-22/AnB/v5/internal/aclrules"
+	"github.com/kaka-milan-22/AnB/v5/internal/client"
+	"github.com/kaka-milan-22/AnB/v5/internal/crypto"
+	"github.com/kaka-milan-22/AnB/v5/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v5/internal/term"
+	"github.com/kaka-milan-22/AnB/v5/internal/version"
 )
 
 var envKeyRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -207,9 +207,10 @@ func requireTTY(cmd string) {
 
 // A PTY can satisfy these checks. They prevent accidental non-interactive
 // exports without authenticating the person controlling the terminal.
+func exportTTY() bool { return term.StdinIsTTY() && term.StdoutIsTTY() && term.IsTTY(os.Stderr) }
 func requireExportTTY(cmd string) {
 	requireTTY(cmd)
-	if !term.StdoutIsTTY() || !term.IsTTY(os.Stderr) {
+	if !exportTTY() {
 		fmt.Fprintf(os.Stderr, "✗ %s is Human-only: stdout and stderr must be interactive terminals (TTY).\n", cmd)
 		os.Exit(1)
 	}

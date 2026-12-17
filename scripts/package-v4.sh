@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 dest=${1:?output directory outside checkout}
 pins=${2:?verified registry pins file}
 tag=$(git describe --exact-match HEAD)
-[[ $tag =~ ^v4\.[0-9]+\.[0-9]+$ && -z $(git status --porcelain) ]]
+[[ $tag =~ ^v5\.[0-9]+\.[0-9]+$ && -z $(git status --porcelain) ]]
 [[ $(go env GOHOSTOS)/$(go env GOHOSTARCH) == darwin/arm64 ]]
 [[ -s $pins && ! -L $pins ]]
 for arch in amd64 arm64; do
@@ -33,7 +33,10 @@ for target in darwin-arm64 linux-arm64 linux-amd64; do
   cp "$tmp"/codecs/linux-* "$pkg/scripts/codecs/"
   if [[ $target == darwin-arm64 ]]; then
     cp "$tmp/codecs/$target" "$pkg/scripts/codecs/"
-    CGO_ENABLED=1 scripts/cryptokit.sh build -trimpath -o "$pkg/alice" ./cmd/alice
+    CGO_ENABLED=0 go build -trimpath -o "$pkg/alice" ./cmd/alice
+    CGO_ENABLED=1 scripts/cryptokit.sh signer-build "$pkg/alice-signer"
+    "$pkg/alice-signer" version | grep -F "1.0.0 IPC 1 wire 401"
+    cp -R scripts/candidates "$pkg/scripts/"
     go build -trimpath -o "$pkg/bob" ./cmd/bob
     for binary in "$pkg/alice" "$pkg/bob" "$pkg/scripts/codecs/darwin-arm64"; do
       codesign --verify --strict "$binary"

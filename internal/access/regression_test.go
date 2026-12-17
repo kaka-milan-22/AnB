@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
-	"github.com/kaka-milan-22/AnB/v4/internal/server"
+	"github.com/kaka-milan-22/AnB/v5/internal/server"
 )
 
 func TestCLIProfilesAndPTY(t *testing.T) {
@@ -47,8 +47,8 @@ func TestCLIProfilesAndPTY(t *testing.T) {
 	run := func(ok bool, args ...string) {
 		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, binary, args...)
-		cmd.Env = []string{"HOME=" + home, "ANB_PROFILE=agent", "ANB_ALICE_DIR=" + dir, "ANB_BOB_ALLOW_ALL=1"}
+		cmd := exec.CommandContext(ctx, binary, append([]string{"--profile", "fixture-" + randomID()[:16]}, args...)...)
+		cmd.Env = []string{"HOME=" + home, "ANB_PROFILE=agent-default", "ANB_ALICE_DIR=" + dir, "ANB_BOB_ALLOW_ALL=1"}
 		m, s, e := pty.Open()
 		must(t, e)
 		defer m.Close()
@@ -70,8 +70,9 @@ func TestCLIProfilesAndPTY(t *testing.T) {
 			t.Fatal("PTY drain timeout")
 		}
 	}
-	run(true, "status")
-	run(true, "get", "dev.gh-token")
+	run(true, "gen")
+	run(false, "status")
+	run(false, "get", "dev.gh-token")
 	run(false, "get", "dev.gh-token", "--reveal")
 	run(false, "--profile", "../human", "status")
 	run(false, "exec", "--", "/bin/sh")
@@ -81,54 +82,28 @@ func TestCLIProfilesAndPTY(t *testing.T) {
 	}
 }
 
-func TestScopesQuotaAndApprovalIsolation(t *testing.T) {
+func TestSharedQuota(t *testing.T) {
 	h := setup(t)
-	id := h.p.Identities["agent-default"]
-	for _, op := range []string{"shell", "run", "delete", "overwrite", "import", "read", "scan", "redact", "template", "write", "reveal", "decrypt", "decryptMany", "revoke", "policy-apply", "approve", "sign-csr"} {
-		r := Request{Version: 4, Op: op, Key: "dev.gh-token"}
-		switch op {
-		case "shell", "run":
-			r.Args = []string{"TOKEN", "/bin/sh"}
-		case "import":
-			r.Key = ""
-			r.Values = map[string]string{"dev.gh-x": "test"}
-		case "read", "scan", "redact":
-			r.Key = ""
-			r.Value = "test"
-		case "template", "write":
-			r.Key = ""
-			r.Value = "<agent-vault:dev.gh-token>"
-			r.Target = "/tmp/example"
-		case "overwrite":
-			r.Value = "test"
-		case "approve":
-			r.Key = ""
-			r.Ticket = randomID()
-		}
-		if h.p.allows(id, r) {
-			t.Errorf("agent authorized %s", op)
-		}
-	}
+	id := h.p.Identities["operator"]
 	id.Rate = 1
-	h.p.Identities["agent-default"] = id
+	h.p.Identities["operator"] = id
 	h.p.Revision++
 	must(t, Apply(h.dir, encode(t, h.p)))
-	r := Request{Version: 4, Op: "status"}
-	_, e := Call(h.addr, h.agent, r, nil)
+	r := Request{Version: Version, Op: "status"}
+	_, e := Call(h.addr, h.operator, r, nil)
 	must(t, e)
-	if _, e = Call(h.addr, h.agent, r, nil); e == nil {
+	if _, e = Call(h.addr, h.operator, r, nil); e == nil {
 		t.Fatal("quota exceeded")
 	}
-	_, e = Call(h.addr, h.human, r, nil)
-	must(t, e)
+
 }
 
 func TestResumedStateRechecks(t *testing.T) {
 	h := setup(t)
-	leaf := h.agent.Certificates[0].Leaf
+	leaf := h.operator.Certificates[0].Leaf
 	st := tls.ConnectionState{Version: tls.VersionTLS13, CurveID: tls.X25519MLKEM768, DidResume: true, VerifiedChains: [][]*x509.Certificate{{leaf, h.ca}}}
 	must(t, h.s.VerifyConnection(st))
-	delete(h.p.Identities, "agent-default")
+	delete(h.p.Identities, "operator")
 	h.p.Revoked = []string{Digest(leaf.Raw)}
 	h.p.Revision++
 	must(t, Apply(h.dir, encode(t, h.p)))
@@ -144,7 +119,7 @@ func TestSimultaneousCreateAndSnapshot(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 6 {
 		wg.Go(func() {
-			if _, e := Call(h.addr, h.agent, Request{Version: 4, Op: "create", Key: "dev.gh-race", Value: "test"}, nil); e == nil {
+			if _, e := Call(h.addr, h.operator, Request{Version: Version, Op: "create", Key: "dev.gh-race", Value: "test"}, nil); e == nil {
 				wins.Add(1)
 			}
 		})
@@ -161,13 +136,13 @@ func TestSimultaneousCreateAndSnapshot(t *testing.T) {
 func TestClosedPolicy(t *testing.T) {
 	h := setup(t)
 	raw := encode(t, h.p)
-	for _, b := range [][]byte{bytes.Replace(raw, []byte(`"require_approval":false,`), nil, 1), bytes.Replace(raw, []byte(`"deny"`), []byte(`"allow"`), 1), bytes.Replace(raw, []byte(`"agent"`), []byte(`"admin"`), 1), bytes.Replace(raw, []byte(`"version":4`), []byte(`"version":4,"version":4`), 1), bytes.Replace(raw, []byte(`"version":4`), []byte(`"version":4,"allow_fallback":true`), 1)} {
+	for _, b := range [][]byte{bytes.Replace(raw, []byte(`"executors":`), nil, 1), bytes.Replace(raw, []byte(`"deny"`), []byte(`"allow"`), 1), bytes.Replace(raw, []byte(`"role":"operator"`), []byte(`"admin"`), 1), bytes.Replace(raw, []byte(`"version":401`), []byte(`"version":401,"version":401`), 1), bytes.Replace(raw, []byte(`"version":401`), []byte(`"version":401,"allow_fallback":true`), 1)} {
 		if _, e := Parse(b); e == nil {
 			t.Fatal("invalid policy accepted")
 		}
 	}
 	old := h.p.Identities["operator"]
-	rawKey, e := h.human.Certificates[0].Leaf.PublicKey.(*ecdsa.PublicKey).Bytes()
+	rawKey, e := h.operator.Certificates[0].Leaf.PublicKey.(*ecdsa.PublicKey).Bytes()
 	must(t, e)
 	old.Approval = fmt.Sprintf("%x", rawKey)
 	h.p.Identities["operator"] = old
@@ -184,7 +159,7 @@ func TestApprovalTimeoutAndAudit(t *testing.T) {
 	h.p.TTL = 1
 	h.p.Revision++
 	must(t, Apply(h.dir, encode(t, h.p)))
-	_, e := Call(h.addr, h.human, reveal(), mockApproval{key: h.approval, before: func() { time.Sleep(1100 * time.Millisecond) }})
+	_, e := Call(h.addr, h.operator, reveal(), mockApproval{key: h.approval, before: func() { time.Sleep(1100 * time.Millisecond) }})
 	if e != ErrExpired {
 		t.Fatal("expected challenge expiry", e)
 	}
@@ -213,10 +188,10 @@ func TestTLS13Resumption(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); server.Sessions(h.s.Session, h.s.audit).Serve(l) }()
 	defer func() { l.Close(); <-done }()
-	client := h.agent.Clone()
+	client := h.operator.Clone()
 	client.ClientSessionCache = tls.NewLRUClientSessionCache(2)
 	status := func() error {
-		_, err := Call(l.Addr().String(), client, Request{Version: 4, Op: "status"}, nil)
+		_, err := Call(l.Addr().String(), client, Request{Version: Version, Op: "status"}, nil)
 		return err
 	}
 	must(t, status())
@@ -225,8 +200,8 @@ func TestTLS13Resumption(t *testing.T) {
 		t.Fatal("did not resume")
 	}
 	h.p.Revision++
-	h.p.Revoked = []string{h.p.Identities["agent-default"].Fingerprint}
-	delete(h.p.Identities, "agent-default")
+	h.p.Revoked = []string{h.p.Identities["operator"].Fingerprint}
+	delete(h.p.Identities, "operator")
 	must(t, Apply(h.dir, encode(t, h.p)))
 	if status() == nil || resumed.Load() != 2 {
 		t.Fatal("revocation missing from resumption check")

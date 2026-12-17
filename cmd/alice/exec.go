@@ -13,10 +13,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/aclrules"
-	"github.com/kaka-milan-22/AnB/v4/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v4/internal/redact"
-	"github.com/kaka-milan-22/AnB/v4/internal/term"
+	"github.com/kaka-milan-22/AnB/v5/internal/aclrules"
+	"github.com/kaka-milan-22/AnB/v5/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v5/internal/redact"
+	"github.com/kaka-milan-22/AnB/v5/internal/term"
 )
 
 // envEntry is one parsed --env flag: a POSIX env name and its (possibly

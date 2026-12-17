@@ -5,13 +5,12 @@ package hardware
 import (
 	"crypto"
 	"crypto/ecdsa"
-	"crypto/elliptic"
 	"errors"
 	"io"
 	"sync/atomic"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v4/internal/access"
+	"github.com/kaka-milan-22/AnB/v5/internal/access"
 )
 
 var unavailable = errors.New("Secure Enclave / Touch ID unavailable or denied; verify signing entitlements and enrollment")
@@ -26,7 +25,7 @@ func (s *signer) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([]byt
 	if opts == nil || opts.HashFunc() != crypto.SHA256 || len(digest) != 32 {
 		return nil, unavailable
 	}
-	return s.sign(digest, "Authenticate the AnB human identity")
+	return s.sign(digest, "AnB TLS")
 }
 func (s *signer) sign(digest []byte, reason string) ([]byte, error) {
 	sig, e := s.signDigest(digest, reason)
@@ -39,19 +38,28 @@ func (s *signer) sign(digest []byte, reason string) ([]byte, error) {
 	return sig, nil
 }
 
-type Device struct{ tls, approval *signer }
+type Device struct {
+	tls, approval *signer
+	environment   string
+}
 
 func (d *Device) TLS() crypto.Signer              { return d.tls }
 func (d *Device) ApprovalPublic() ([]byte, error) { return d.approval.public.Bytes() }
 
 var (
-	ErrCancelled      = errors.New("operation cancelled by user")
+	ErrCancelled      = errors.New("approval cancelled")
 	ErrTouchCancelled = errors.New("Touch ID cancelled")
 	ErrTouchFailed    = errors.New("Touch ID authentication failed or unavailable")
 	reviewing         atomic.Bool
 )
 
 func (d *Device) Approve(c access.Challenge) ([]byte, error) {
+	return d.ApproveChecked(c, nil)
+}
+
+// ApproveChecked rechecks the local destination after the review and before
+// asking the Secure Enclave to sign. It never substitutes for Bob's checks.
+func (d *Device) ApproveChecked(c access.Challenge, check func() error) ([]byte, error) {
 	h := c.SigningDigest()
 	if !reviewing.CompareAndSwap(false, true) {
 		return nil, errors.New("another approval in progress")
@@ -63,12 +71,17 @@ func (d *Device) Approve(c access.Challenge) ([]byte, error) {
 	if time.Now().UnixMilli() >= c.Expires {
 		return nil, access.ErrExpired
 	}
-	reason, err := review(c)
+	reason, err := review(c, d.environment)
 	if err != nil {
 		return nil, err
 	}
 	if time.Now().UnixMilli() >= c.Expires {
 		return nil, access.ErrExpired
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return nil, err
+		}
 	}
 	return d.approval.sign(h[:], reason)
 }
@@ -77,38 +90,4 @@ func Display(title, text string) error {
 		return unavailable
 	}
 	return nil
-}
-func Open(label string, create bool) (*Device, error) {
-	if !Available() || len(label) < 1 || len(label) > 64 {
-		return nil, unavailable
-	}
-	if create && !dialog("AnB — Hardware enrollment", "Generate two new non-exportable keys for "+label+"?", true) {
-		return nil, unavailable
-	}
-	open := func(purpose string) (*signer, error) {
-		tag := "org.anb.v4." + purpose + "." + label
-		raw, e := native(tag, create, nil, "Access AnB public key")
-		if e != nil {
-			return nil, e
-		}
-		pk, e := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), raw)
-		if e != nil {
-			return nil, e
-		}
-		return &signer{public: pk, signDigest: func(digest []byte, reason string) ([]byte, error) {
-			return native(tag, false, digest, reason)
-		}}, nil
-	}
-	tls, e := open("tls")
-	if e != nil {
-		return nil, e
-	}
-	approval, e := open("approval")
-	if e != nil {
-		return nil, e
-	}
-	if tls.public.Equal(approval.public) {
-		return nil, unavailable
-	}
-	return &Device{tls, approval}, nil
 }

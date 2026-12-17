@@ -3,47 +3,9 @@ package access
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"net/http"
 	"time"
 )
-
-// Tickets carry no credential or authority. Only the original policy can
-// select a consumer. A human can authorize that single invocation.
-type ticket struct {
-	peer     *x509.Certificate
-	executor string
-	revision uint64
-	expires  time.Time
-}
-
-func (s *Service) requestApproval(t *transaction, now time.Time) Response {
-	for k, v := range s.tickets {
-		if !now.Before(v.expires) {
-			delete(s.tickets, k)
-		}
-	}
-	if len(s.tickets) >= 256 {
-		return Response{Error: "capacity"}
-	}
-	s.tickets[t.id] = ticket{t.peer, t.request.Executor, t.revision, now.Add(2 * time.Minute)}
-	return Response{Identity: t.peer.Subject.CommonName, Role: t.identity.Role, Revision: t.revision, Status: "pending", Ticket: t.id}
-}
-
-func (s *Service) lookup(t *transaction, now time.Time) bool {
-	a, ok := s.tickets[t.request.Ticket]
-	if !ok || a.revision != s.policy.Revision || !now.Before(a.expires) {
-		return false
-	}
-	id, ok := s.policy.peer(a.peer, now)
-	if !ok || id.Role != "agent" || !s.policy.allows(id, Request{Version: Version, Op: "exec", Executor: a.executor}) {
-		return false
-	}
-	t.origin = a.peer.Subject.CommonName
-	t.executorID = a.executor
-	t.executor = s.policy.Executors[a.executor]
-	return t.executor.Approval
-}
 
 // submit is called under the authorization lock. It creates a synchronous,
 // single-use task. It never dials or executes a program under that lock.
@@ -64,7 +26,7 @@ func (s *Service) submit(t *transaction) func() Response {
 		ctx, cancel := context.WithTimeout(t.ctx, 8*time.Second)
 		defer cancel()
 		fail := Response{Error: "executor refused"}
-		if ctx.Err() != nil || !s.currentTask(t) {
+		if ctx.Err() != nil || !s.currentTask(t, a.Value) {
 			return fail
 		}
 		token, _, _, e := s.keys.Decrypt(x.Key, a.Value)
@@ -113,7 +75,7 @@ func githubRead(ctx context.Context, t *transaction, x Executor, token []byte, t
 
 // No worker queue. Recheck even the short handoff to the synchronous
 // consumer. Policy changes after dispatch cancel the transport via Watch.
-func (s *Service) currentTask(t *transaction) bool {
+func (s *Service) currentTask(t *transaction, packed string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f, e := Lock(s.vault.Dir, false)
@@ -122,6 +84,14 @@ func (s *Service) currentTask(t *transaction) bool {
 	}
 	defer f.Close()
 	if !s.refresh() || s.policy.Revision != t.revision || t.ctx.Err() != nil {
+		return false
+	}
+	v, e := s.vault.Load()
+	if e != nil {
+		return false
+	}
+	entry, ok := v.Get(t.executor.Key)
+	if !ok || entry.Value != packed {
 		return false
 	}
 	id, ok := s.policy.peer(t.peer, time.Now())
