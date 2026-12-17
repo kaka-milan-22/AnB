@@ -1,6 +1,6 @@
-# v5.0.1 · CLI messages
+# CLI diagnostics
 
-## Compatibility
+## Compatibility with v5.0.0 and v5.0.1
 
 Bob performs each authorized lookup against one existing vault snapshot under the current service lock. A missing file, invalid JSON, incompatible version or absent secrets map cannot establish a missing key. Bob emits the existing Wire 401 error code only after identity, rate, policy and commit checks. The audit decision remains DENY. No pre-query, fallback client, additional approval or retry is involved.
 

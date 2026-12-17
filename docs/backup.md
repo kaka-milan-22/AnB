@@ -17,9 +17,11 @@ export ANB_AGE_RECIPIENT="$(age-keygen -y "$ANB_AGE_IDENTITY")"
 
 使用 age 1.4 的 PQ recipient。建议另设 ANB_OFFLINE_AGE_IDENTITY 和 ANB_OFFLINE_AGE_RECIPIENT 保护 CA。完整包包含 Bob、operator、离线 CA、部署材料、Image 和日志。上传到 remote 下的 AnB-401-full，回读匹配后保留 10 套，清除本次本地 staging。失败时检查残留密文和远端状态。记录外层 SHA-256 和 Policy checkpoint，照[灾备手册](disaster-recovery.md)运行 verify。普通 backup 子命令有独立的本地保留策略。
 
+热备份在读取快照前最多等待 500 ms 获取 Policy 共享锁。若仍返回 `policy busy`，暂停写入后重新备份，核对远端摘要后再升级。
+
 ## 单项归档
 
-分离版切换后使用 [候选运维脚本与部署清单](signer.md)。单体启动命令只适用于切换前。CLI 升级不改变备份格式或镜像 pin。单独保留 signer 二进制和校验记录，归档不得包含 Keychain item。
+分离版切换后使用 [运维脚本与部署清单](signer.md)。单体启动命令只适用于切换前。CLI 升级不改变备份格式或镜像 pin。单独保留 signer 二进制和校验记录，归档不得包含 Keychain item。
 
 在 AnB 仓库根目录运行 `scripts/vault.sh`。发布包已含 codec。源码运行需保留仓库、Go 工具链和依赖缓存，脚本按需编译 `scripts/backup`。当前项目使用 Go 1.27.5。依赖 Bash、age 1.4、shasum。可选上传需要 rclone 和已配置的 remote。Docker 操作还需要本机 Docker CLI 和本地 Linux 镜像。不要以管理员身份执行可被 Agent 修改的代码。先在受保护的目录中核对源码和二进制。
 

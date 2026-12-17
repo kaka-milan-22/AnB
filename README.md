@@ -4,7 +4,9 @@ Alice 是唯一受支持的客户端，Bob 是唯一授权中心。每个环境�
 
 ## v5.0.3
 
-[下载与校验](https://github.com/kaka-milan-22/AnB/releases/tag/v5.0.3) · [Docker](docs/docker.md) · [备份与恢复](docs/backup.md) · [升级说明](docs/release.md)
+[下载与校验](https://github.com/kaka-milan-22/AnB/releases/tag/v5.0.3) · [版本记录](CHANGELOG.md) · [升级与回滚](docs/upgrade.md) · [裸机恢复](docs/disaster-recovery.md)
+
+本次重发的 commit 为 `4983c19f67fa`。升级时使用同一批发布的归档、SHA256SUMS 和镜像摘要。已部署早期 `ed34a9183f7e` 构建的用户请先查看 Release 说明。
 
 ```text
 Alice CLI → IPC v1 → alice-signer 1.0.1 → mTLS / Wire 401 → Bob
@@ -20,19 +22,13 @@ Alice CLI → IPC v1 → alice-signer 1.0.1 → mTLS / Wire 401 → Bob
 
 macOS arm64 提供硬件客户端。Bob 支持 Linux arm64 和 amd64。Wire 401 是协议编号，与产品版本独立。旧 Wire 4 部署先读 [迁移指南](docs/operations.md)，备份并验证恢复。兼容的 CLI 可以独立升级。**不要直接覆盖已绑定 Keychain ACL 的 signer**。同版本重新构建也可能改变 CDHash。
 
-### 从 v5.0.2 升级
+## 安装与升级
 
-使用 [upgrade.sh 和 rollback.sh](docs/upgrade.md) 管理标准 OrbStack 部署。保留现有官方 signer 1.0.1。CLI 和 Bob 可分别升级，无需重新 enrollment。macOS arm64 Release 同时是离线恢复包。请独立保管包的 SHA-256，以及 age identity、Bob 和 CA 口令、Google 账户恢复方式。
+**首次安装**　先独立核对 SHA256SUMS 的摘要和对应平台归档，再解压到 Administrator 保护的目录。按顺序准备 [Docker Bob](docs/docker.md)、[Policy](docs/configuration.md)、[signer 与 CLI](docs/signer.md) 和 [Enrollment](docs/cryptokit.md)。macOS 包采用 ad-hoc 签名，未经 notarization。官方 signer 1.0.1 的 SHA-256 为 `02f8320f29cfecdc0395933bf9e9de52d5fa9c357ba623b9abfb963a810d96f3`。
 
-[安装](docs/installation.md) · [升级](docs/upgrade.md) · [完整备份](docs/backup.md) · [裸机恢复](docs/disaster-recovery.md) · [年度演练](docs/annual-drill.md) · [排障](docs/troubleshooting.md)
+**从 v5.0.2 升级**　标准 OrbStack 部署按[升级与回滚手册](docs/upgrade.md)执行。保留已登记的官方 signer 1.0.1，无需重新 enrollment。macOS arm64 Release 同时是恢复工具包。独立保管包的 SHA-256、age identity、Bob 和 CA 口令、Google 账户恢复方式。
 
-[架构](docs/architecture.md) · [安全边界](docs/security.md) · [CLI 用法](docs/cli.md)
-
-### 从 v5.0.0 升级
-
-只更新 CLI 即可获得英文终端提示。要让 `alice has dev.test` 和 `alice get dev.test` 对缺失的 Key 都返回 `alice: key not found: dev.test`，需要 Bob v5.0.1 和 signer 1.0.1。旧 signer 已丢弃的错误原因无法恢复，CLI 会返回 `alice: operation refused`。两种结果均以非零状态退出，不会触发 Touch ID 或额外查询。
-
-升级 signer 前先验证备份和恢复，保留旧 signer 原件。新 CDHash 需要安排新的 Dual Key enrollment、离线签发和更高 revision 的 Policy 切换，同时吊销旧凭据。Vault 格式、Wire 401、IPC 1 和 Executor Allowlist 保持不变。详见 [错误分类与升级](docs/cli-messages.md) 和 [signer 安装](docs/signer.md)。
+**更早版本**　signer 1.0.0 会丢弃部分错误分类。更换 signer 前先核对[兼容性](docs/cli-messages.md)和[迁移流程](docs/signer.md)。
 
 ## CLI
 
@@ -52,7 +48,7 @@ alice rm dev.example
 alice --profile test status
 ```
 
-默认环境为 `prod`。仅 `--profile NAME` 选择其他环境，忽略旧 `ANB_PROFILE`。普通 get 返回 Metadata。set 交互读取新值，也可使用 `--stdin` 或 `--generate`。新增只允许 insert，覆盖只允许替换已有项。exec 的 ID 必须由 Administrator 在 Bob 注册。敏感操作每次显示原生确认窗口并使用 Touch ID。收到 OUTCOME_UNKNOWN 后先核对结果，不要自动重试。
+默认环境为 `prod`。仅 `--profile NAME` 选择其他环境，忽略旧 `ANB_PROFILE`。普通 get 返回 Metadata。只有明确的 `key not found` 才能确认 Key 缺失，其他非零退出需按[错误分类](docs/cli-messages.md)排查。set 交互读取新值，也可使用 `--stdin` 或 `--generate`。新增只允许 insert，覆盖只允许替换已有项。exec 的 ID 必须由 Administrator 在 Bob 注册。敏感操作每次显示原生确认窗口并使用 Touch ID。收到 OUTCOME_UNKNOWN 后先核对结果，不要自动重试。
 
 `alice get KEY --reveal` 与 `alice get --reveal KEY` 等价。核对原生窗口并通过 Touch ID 后，结果只在当前前台终端显示一次。三路标准流必须属于同一交互式 TTY。请留意 scrollback 和受其他程序控制的 PTY。升级前阅读 [终端输出与 401 兼容性](docs/terminal-reveal.md)，只有持有 Keychain ACL 的 signer 更换构建才涉及硬件凭据迁移。
 
@@ -79,8 +75,13 @@ go vet ./...
 scripts/cryptokit.sh local-test ./internal/hardware ./cmd/alice ./cmd/alice-signer
 ```
 
-## 运维文档
+## 运维与排障
 
-[Architecture](docs/Architecture.html) · [Threat Model](SECURITY.md) · [ADR 和授权矩阵](docs/ADR-001.md) · [Approval](docs/ADR-002-approval-ux.md) · [Policy](docs/configuration.md) · [Enrollment](docs/cryptokit.md) · [Migration 和 Rollback](docs/operations.md) · [自动化](docs/agents.md) · [验收](docs/acceptance.md)
+| 任务 | 文档 |
+|---|---|
+| 备份、恢复与年度演练 | [加密备份](docs/backup.md) · [灾备手册](docs/disaster-recovery.md) |
+| 启动与诊断 | [Bob 日志和密码提示](docs/bob-logging.md) · [CLI 错误](docs/cli-messages.md) |
+| 理解授权边界 | [架构图](docs/Architecture.html) · [Threat Model](SECURITY.md) · [授权矩阵](docs/ADR-001.md) · [Approval](docs/ADR-002-approval-ux.md) |
+| 自动化和测试 | [Agent 使用规范](docs/agents.md) · [隔离测试与硬件验收](docs/acceptance.md) |
 
-[Bob TLS 日志分级、密码提示、Docker 升级和 Rollback](docs/bob-logging.md)
+遇到连接问题，先运行 `alice doctor --installation` 检查签名与 IPC，再运行 `alice doctor` 核对硬件、Profile 和连接。Profile 保护检查失败时，核查父目录的 Administrator 所有权与 ACL。Bob 已停止时，从交互终端运行 `scripts/anb-start.command`。遇到 checkpoint 不匹配或恢复中断时，停止写入，按灾备手册处理。

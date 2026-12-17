@@ -29,7 +29,7 @@ signer 自行填入 Wire 401 和 Interactive Terminal。IPC 与 Wire 独立演�
 
 标准流由调用方提供。PTY、录屏、scrollback 和同 UID 进程仍可能保留已授权的输出。仅批准自己刚发起的操作。隔离控制台必须真正控制文件系统、进程、工作目录和可执行文件，路径复核不能防御已失陷的 OS。CLI 可见用户提交的新值，避免把 Secret 写入命令行。参阅 [Threat Model](../SECURITY.md) 与 [终端边界](terminal-reveal.md)。
 
-## 构建和安装候选
+## 构建和安装
 
 从已审查源码在 Apple Silicon 使用 Command Line Tools 和 Go 构建，无需 Developer 订阅或完整 Xcode。signer 使用独立版本、trimpath、禁用 VCS stamp、去除 Go build ID、固定 identifier、ad-hoc signing、Hardened Runtime 和无时间戳签名。构建脚本拒绝已存在的 signer 输出。普通 CLI 构建不需要 Swift。保留已安装的签名原件，不能依赖重构建恢复 CDHash。
 
@@ -53,7 +53,7 @@ sudo "$INSTALL" cli "$CLI" "$CLI_SHA256"
 
 ## 首次从单体 401 迁移
 
-1. 先完成 [隔离验收](signer-acceptance.md) 与 [真实 Touch ID 验收](approval-acceptance.md)。保留原 Alice、公开 Profile、容器定义、镜像、脚本和受保护 pin。确认备份可恢复，冻结业务写入，记录当前 Vault 和 Envelope 摘要、Key 数、Epoch、Policy 与吊销集合。
+1. 先完成[隔离测试和真实 Touch ID 验收](acceptance.md)。保留原 Alice、公开 Profile、容器定义、镜像、脚本和受保护 pin。确认备份可恢复，冻结业务写入，记录当前 Vault 和 Envelope 摘要、Key 数、Epoch、Policy 与吊销集合。
 2. 在隔离环境验证 Bob 支持 Terminal Reveal，再切换至核验过的镜像。保持原 Volume、端口、UID、安全选项与唯一 writer，不迁移或重建 Vault。验证旧客户端查询。此次 signer 拆分不要求进一步变更 Bob。
 3. 安装固定 signer 和 CLI，使用 [Enrollment](cryptokit.md) 的独立 staging 名称如 prod-next 和 operator CN，核对可信原生窗口中的 CA、Bob 地址、TLS SPKI、Approval 公钥与 sealed pin。由离线 Administrator 签发新证书。不要复用或修改旧 Keychain item。
 4. 在维护窗口通过更高 revision 的 policy-apply 替换唯一 operator。当前 revision 2 时新 revision 至少为 3。保留历史吊销项，并在这一次变更中吊销原叶证书。401 不允许新旧 operator 同时注册，也不允许替换后再补吊销。保持 Executor、配额、隔离规则不变。安装核验后的公开 Profile 到 prod，核对证书与 Policy。

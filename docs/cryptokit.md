@@ -25,4 +25,4 @@ bob inspect client.crt
 
 将核对后的证书指纹、SPKI 与 Approval public point 登记到 Bob Policy。Administrator 审核 ~/.anb-v4/profiles/test/ 下的 profile.json、ca.crt、client.csr。核实地址、SAN、CN、provider、version 及 sealed_sha256。只将核验过的 profile.json、ca.crt、client.crt 安装到 /Library/AnB/profiles/test/。文件及父目录必须 root 所有、不可由组或其他人写入、无 symlink 或可写 ACL。不要直接以 root 信任用户可修改的 staging 文件。运行时不从 staging 目录读取凭据。环境切换不影响权限计算。
 
-运行 alice --profile test policy check，核对 version、revision、身份、叶证书摘要和状态。完整验收见 [硬件检查](approval-acceptance.md)。
+运行 alice --profile test policy check，核对 version、revision、身份、叶证书摘要和状态。完整验收见 [硬件检查](acceptance.md)。
