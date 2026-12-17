@@ -360,6 +360,9 @@ func (s *Service) commit(t *transaction) Response {
 				return Response{Error: codeExpired}
 			}
 			if !registered || nonce != t.challenge.Nonce || !s.verify(t, now) {
+				if t.refusal == codeApprovalDenied {
+					return Response{Error: codeApprovalDenied}
+				}
 				return no
 			}
 			t.approval = "approved"

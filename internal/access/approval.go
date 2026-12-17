@@ -85,8 +85,12 @@ func (r Request) keyList(v *localvault.Vault) []string {
 func (s *Service) prepare(t *transaction, now time.Time) bool {
 	data, e := os.ReadFile(s.vault.VaultPath())
 	var v localvault.Vault
-	if e != nil || Decode(data, &v) != nil || v.Version != localvault.Version || v.Secrets == nil || !s.keys.Unlocked() {
+	if e != nil || Decode(data, &v) != nil || v.Version != localvault.Version || v.Secrets == nil {
 		t.refusal = codeVault
+		return false
+	}
+	if !s.keys.Unlocked() {
+		t.refusal = codeLocked
 		return false
 	}
 	r := t.request
@@ -142,7 +146,11 @@ func (s *Service) verify(t *transaction, now time.Time) bool {
 		return false
 	}
 	h := c.signingDigest()
-	return ecdsa.VerifyASN1(pub, h[:], t.signature)
+	if !ecdsa.VerifyASN1(pub, h[:], t.signature) {
+		t.refusal = codeApprovalDenied
+		return false
+	}
+	return true
 }
 
 var ErrExpired = errors.New("approval expired")

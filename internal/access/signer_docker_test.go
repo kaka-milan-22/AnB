@@ -117,7 +117,14 @@ func TestSplitDocker(t *testing.T) {
 			if !bytes.Contains(run(true, "doctor"), []byte("Secure Enclave: true")) {
 				t.Fatal("hardware capability")
 			}
-			run(true, "list")
+			if string(run(true, "list")) != "dev.hidden\n" {
+				t.Fatal("unexpected plain list")
+			}
+			var listed Response
+			must(t, Decode(run(true, "list", "--json"), &listed))
+			if len(listed.Entries) != 1 || listed.Entries[0].Key != "dev.hidden" {
+				t.Fatal("invalid list JSON")
+			}
 			run(true, "has", "dev.hidden")
 			run(true, "get", "dev.hidden")
 			run(true, "audit")
@@ -127,8 +134,11 @@ func TestSplitDocker(t *testing.T) {
 			if !bytes.Contains(run(false, "set", "dev.hidden", "--generate"), []byte("key already exists")) {
 				t.Fatal("duplicate create")
 			}
-			if !bytes.Contains(run(false, "rm", "dev.missing"), []byte("key not found")) {
-				t.Fatal("missing target")
+			for _, op := range []string{"has", "get", "rm"} {
+				if string(run(false, op, "dev.missing")) != "alice: key not found: dev.missing\n" {
+					t.Fatalf("missing target classification for %s", op)
+				}
+
 			}
 			run(false, "get", "dev.hidden", "--reveal")
 			run(false, "--profile", "../prod", "list")

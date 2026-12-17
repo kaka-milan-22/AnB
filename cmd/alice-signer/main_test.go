@@ -44,3 +44,24 @@ func TestPinnedDirectory(t *testing.T) {
 		t.Fatal("accepted swapped directory")
 	}
 }
+
+func TestStructuredFailureOnly(t *testing.T) {
+	for _, op := range []string{"has", "metadata"} {
+		q := ipc.Request{Version: ipc.Version, Operation: op, Key: "dev.test", Profile: "test"}
+		r, e := q.Business()
+		if e != nil {
+			t.Fatal(e)
+		}
+		if code := errorCode(access.OperatorError(r, "KEY_NOT_FOUND")); code != "missing" || !errors.Is(q.Error(code), access.ErrKeyNotFound) {
+			t.Fatal("lost classified failure")
+		}
+		if code := errorCode(access.OperatorError(r, "operation refused")); code != "refused" || q.Error(code) != access.ErrRefused {
+			t.Fatal("invented presence")
+		}
+	}
+	for _, msg := range []string{"executor unavailable", "executor refused", "capacity", "KEY_NOT_FOUND", "vault unavailable"} {
+		if errorCode(errors.New(msg)) != "refused" {
+			t.Fatal("untyped error escaped")
+		}
+	}
+}

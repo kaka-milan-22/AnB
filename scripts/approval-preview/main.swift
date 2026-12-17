@@ -19,8 +19,8 @@ import SwiftUI
   let late = Decision()
   precondition(late.finish(.approve, valid: false) && late.result == -2)
   precondition(authenticationError(LAError(.userCancel)) == -1)
-  precondition(authenticationError(LAError(.authenticationFailed)) == -2)
-  precondition(authenticationError(LAError(.biometryLockout)) == -2)
+  precondition(authenticationError(LAError(.authenticationFailed)) == -4)
+  precondition(authenticationError(LAError(.biometryLockout)) == -3)
   for op in ["import", "delete", "reveal", "overwrite", "scan", "expired", "details", "english"]
   {
     let c = Review(
@@ -30,15 +30,14 @@ import SwiftUI
       Parameters: h, ID: h, Instance: h, Nonce: h, Channel: h, Fingerprint: h, Snapshot: h,
       Keys: ["dev.touchid-test"], Namespaces: ["dev"], Issued: start - 2000,
       Expires: start + 28000, Revision: 2, Version: 401, Environment: "test")
-    let copy = Copy(item: c, zh: op != "english")
+    let copy = Copy(item: c)
     precondition(c.safe)
     if op == "reveal" {
-      precondition(copy.reason == "批准查看密钥 dev.touchid-test")
-      let english = Copy(item: c, zh: false)
-      precondition(english.style.title == "Reveal Secret" && english.destination == "Interactive Terminal")
-      precondition(english.style.warning.contains("terminal scrollback"))
+      precondition(copy.reason == "Approve: Reveal Secret dev.touchid-test")
+      precondition(copy.style.title == "Reveal Secret" && copy.destination == "Interactive Terminal")
+      precondition(copy.style.warning.contains("terminal scrollback"))
     }
-    if op == "delete" { precondition(copy.reason == "批准删除密钥 dev.touchid-test") }
+    if op == "delete" { precondition(copy.reason == "Approve: Delete secret dev.touchid-test") }
     if op == "overwrite" {
       let panel = ReviewPanel(copy)
       precondition(panel.host!.frame.height > 400)

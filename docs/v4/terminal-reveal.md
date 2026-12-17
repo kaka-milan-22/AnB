@@ -12,7 +12,7 @@ TTY 检查不能识别操作者，Agent-controlled PTY 可以读取所有已批�
 
 沿用 Wire 401 和 Policy 401。新 Alice 显式发送现有 target 字段 Interactive Terminal，签名同时覆盖 Target 与请求摘要。新 Bob 仅对该目标使用新增的可选响应字段 reveal_bytes，通过 mTLS 内的 JSON base64 保留任意原始字节。此字段与明文同等敏感。旧 Alice 请求没有 Target，新 Bob 保留原有 display Challenge 和旧响应格式。旧 Bob 不接受带此 Target 的请求，新 Alice 也拒绝旧 Challenge 或旧明文响应。禁止自动重试或降级。先升级 Bob，再升级 Alice。
 
-已通过证书、Policy 和限流检查后，Bob 才报告目标错误。reveal、delete、overwrite 的缺失检查在 Challenge 前执行，提交仍校验签名、Nonce、时限、Channel、Policy revision、Vault Snapshot 与目标状态。create 的冲突检查在写锁内。保留普通 Metadata 和 has 行为。沿用 error 字段，新增 KEY_NOT_FOUND、KEY_ALREADY_EXISTS、EXECUTOR_NOT_ALLOWED、VAULT_UNAVAILABLE、APPROVAL_EXPIRED。旧客户端可按通用拒绝处理。Alice 只从已校验请求添加名称，不据 operation refused 推断原因。审批取消、认证失败、拒绝、限流及 OUTCOME_UNKNOWN 分开处理。写入结果不确定时先独立核对状态。
+已通过证书、Policy 和限流检查后，Bob 才报告目标错误。reveal、delete、overwrite 的缺失检查在 Challenge 前执行，提交仍校验签名、Nonce、时限、Channel、Policy revision、Vault Snapshot 与目标状态。create 的冲突检查在写锁内。has 和 metadata 在已授权的 Vault 快照中确认缺失时也返回 KEY_NOT_FOUND。旧 signer 会丢失这两个操作的具体分类，详见 [兼容性](cli-messages.md)。沿用 error 字段，支持 KEY_NOT_FOUND、KEY_ALREADY_EXISTS、EXECUTOR_NOT_ALLOWED、VAULT_UNAVAILABLE、APPROVAL_EXPIRED。旧客户端可按通用拒绝处理。Alice 只从已校验请求添加名称，不据 operation refused 推断原因。审批取消、认证失败、拒绝、限流及 OUTCOME_UNKNOWN 分开处理。写入结果不确定时先独立核对状态。
 
 ## 当前部署
 

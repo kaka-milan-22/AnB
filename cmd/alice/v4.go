@@ -19,11 +19,11 @@ import (
 	"github.com/kaka-milan-22/AnB/v5/internal/version"
 )
 
-const help4 = `alice [--profile NAME] COMMAND       AnB v4 (wire 401)
+const help4 = `alice [--profile NAME] COMMAND       AnB v5 (wire 401)
 Select an environment with --profile (default prod).
   identity enroll --name NAME --bob HOST:PORT --ca FILE [--label LABEL]
   identity current | identity inspect | approval status | doctor [--installation]
-  doctor | status | list | has KEY | get KEY | audit | policy check | gen
+  doctor | status | list [--json] | has KEY | get KEY | audit | policy check | gen
   set [--stdin | --from-env NAME | --generate] KEY     create only
   exec --operation ID                                 fixed Bob capability
 Native confirmation and Touch ID required:
@@ -33,6 +33,7 @@ Native confirmation and Touch ID required:
   shell ENV KEY /absolute/path [args...] | run ENV KEY /absolute/path [args...]
 File and process exports require an isolated operator console.
 Registration and revocation are protected Bob administrator operations.
+List prints one key per line. Use list --json for structured output.
 No local allowlist, v3 fallback or caller-supplied ciphertext.`
 
 func main() {
@@ -73,7 +74,7 @@ func v4(args []string) error {
 		return cmdGen(a)
 	case "identity":
 		if len(a) == 0 {
-			return errors.New(help4)
+			return signeripc.Invalid
 		}
 		switch a[0] {
 		case "enroll":
@@ -84,7 +85,7 @@ func v4(args []string) error {
 		case "revoke":
 			return errors.New("use bob revoke ID at the protected administrator console")
 		default:
-			return errors.New(help4)
+			return signeripc.Invalid
 		}
 	case "doctor", "approval":
 		if cmd == "doctor" && len(a) == 1 && a[0] == "--installation" {
@@ -95,10 +96,10 @@ func v4(args []string) error {
 			return nil
 		}
 		if cmd == "approval" && (len(a) != 1 || a[0] != "status") {
-			return errors.New(help4)
+			return signeripc.Invalid
 		}
 		if cmd == "doctor" && len(a) != 0 {
-			return errors.New(help4)
+			return signeripc.Invalid
 		}
 		doctor = true
 		printVersion()
@@ -106,7 +107,7 @@ func v4(args []string) error {
 		a = nil
 	case "policy":
 		if len(a) != 1 || a[0] != "check" {
-			return errors.New(help4)
+			return signeripc.Invalid
 		}
 		cmd = "status"
 		a = nil
@@ -132,17 +133,39 @@ func v4(args []string) error {
 	if rule, _ := access.Classify(r.Op); rule.ExposesPlaintext {
 		return nil
 	}
-	b, e := json.Marshal(response.Result)
+	return printPublic(os.Stdout, response.Result, r.Op == "list" && len(a) == 0)
+}
+
+func printPublic(out *os.File, result *signeripc.Result, list bool) error {
+	if result == nil {
+		return signeripc.Invalid
+	}
+	if list {
+		var lines strings.Builder
+		for _, entry := range result.Entries {
+			if access.CheckKey(entry.Key) != nil {
+				return signeripc.Invalid
+			}
+			lines.WriteString(entry.Key)
+			lines.WriteByte('\n')
+		}
+		if lines.Len() == 0 && term.IsTTY(out) {
+			lines.WriteString("No keys found.\n")
+		}
+		_, err := io.WriteString(out, lines.String())
+		return err
+	}
+	b, e := json.Marshal(result)
 	if e != nil {
 		return signeripc.Invalid
 	}
-	fmt.Println(string(b))
-	return nil
+	_, e = fmt.Fprintln(out, string(b))
+	return e
 }
 
 func operation(cmd string, a []string) (access.Request, error) {
 	r := access.Request{Version: access.Version, Op: cmd}
-	bad := errors.New(help4)
+	bad := signeripc.Invalid
 	switch cmd {
 	case "list", "audit", "status":
 		if len(a) > 1 || len(a) == 1 && a[0] != "--json" {
@@ -152,10 +175,16 @@ func operation(cmd string, a []string) (access.Request, error) {
 		if len(a) < 1 || len(a) > 2 {
 			return r, bad
 		}
+		if len(a) == 1 && strings.HasPrefix(a[0], "--") {
+			return r, bad
+		}
 		if cmd == "get" && len(a) == 2 && a[0] == "--reveal" {
 			a = []string{a[1], a[0]}
 		}
 		r.Key = keyname.Canonical(a[0])
+		if err := access.CheckKey(r.Key); err != nil {
+			return r, err
+		}
 		if cmd == "get" {
 			r.Op = "metadata"
 			if len(a) == 2 && a[1] == "--reveal" {
@@ -184,6 +213,9 @@ func operation(cmd string, a []string) (access.Request, error) {
 			r.Op = "overwrite"
 		}
 		r.Key = keys[0]
+		if err := access.CheckKey(r.Key); err != nil {
+			return r, err
+		}
 		switch {
 		case *stdin && !*gen && *env == "":
 			b, e := io.ReadAll(io.LimitReader(os.Stdin, 65538))
@@ -214,14 +246,21 @@ func operation(cmd string, a []string) (access.Request, error) {
 		}
 		r.Executor = a[1]
 	case "shell", "run":
-		requireExportTTY("alice " + cmd)
+		if !exportTTY() {
+			return r, signeripc.Terminal
+		}
 		if len(a) < 3 {
 			return r, bad
 		}
 		r.Key = keyname.Canonical(a[1])
+		if err := access.CheckKey(r.Key); err != nil {
+			return r, err
+		}
 		r.Args = append([]string{a[0]}, a[2:]...)
 	case "write", "template":
-		requireExportTTY("alice " + cmd)
+		if !exportTTY() {
+			return r, signeripc.Terminal
+		}
 		if len(a) == 0 {
 			return r, bad
 		}

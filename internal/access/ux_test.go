@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func TestAmbiguousHasAndGlobalMetadata(t *testing.T) {
+func TestMissingHasAndGlobalMetadata(t *testing.T) {
 	h := setup(t)
 	has := func(k string) error {
 		_, e := Call(h.addr, h.operator, Request{Version: Version, Op: "has", Key: k}, nil)
@@ -19,11 +19,11 @@ func TestAmbiguousHasAndGlobalMetadata(t *testing.T) {
 	}
 	must(t, has("dev.gh-token"))
 	e := has("dev.gh-absent")
-	if e == nil || !strings.Contains(e.Error(), "无法确认密钥是否存在") || !strings.Contains(e.Error(), "operation refused") || errors.Is(e, ErrPolicy) {
+	if !errors.Is(e, ErrKeyNotFound) || e != ErrKeyNotFound || errors.Is(e, ErrPolicy) {
 		t.Fatal(e)
 	}
 	must(t, has("prod.gh-token"))
-	if responseError("create", "OUTCOME_UNKNOWN") != ErrUnknown || strings.Contains(responseError("has", "sensitive detail").Error(), "sensitive detail") {
+	if responseError("OUTCOME_UNKNOWN") != ErrUnknown || strings.Contains(responseError("sensitive detail").Error(), "sensitive detail") {
 		t.Fatal("unsafe error classification")
 	}
 }

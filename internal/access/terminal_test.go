@@ -3,12 +3,15 @@ package access
 import (
 	"bytes"
 	"crypto/ecdsa"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestTerminalApproval(t *testing.T) {
@@ -66,19 +69,20 @@ func TestOperatorErrors(t *testing.T) {
 	for _, c := range []struct {
 		op, key, value, target, id string
 		want                       error
-		msg                        string
 	}{
-		{"reveal", "dev.missing", "", TerminalTarget, "", ErrKeyNotFound, "key not found: dev.missing"},
-		{"delete", "dev.missing", "", "", "", ErrKeyNotFound, "key not found: dev.missing"},
-		{"overwrite", "dev.missing", "new", "", "", ErrKeyNotFound, "key not found: dev.missing; use 'alice set' to create it"},
-		{"create", "dev.hidden", "new", "", "", ErrKeyExists, "key already exists: dev.hidden; use --force to overwrite"},
-		{"exec", "", "", "", "unknown", ErrExecutor, "executor not allowed: unknown"},
-		{"create", "dev.gh-token", "new", "", "", ErrPolicy, ErrPolicy.Error()},
-		{"create", "admin.missing", "new", "", "", ErrPolicy, ErrPolicy.Error()},
+		{"has", "dev.missing", "", "", "", ErrKeyNotFound},
+		{"metadata", "dev.missing", "", "", "", ErrKeyNotFound},
+		{"reveal", "dev.missing", "", TerminalTarget, "", ErrKeyNotFound},
+		{"delete", "dev.missing", "", "", "", ErrKeyNotFound},
+		{"overwrite", "dev.missing", "new", "", "", ErrKeyNotFound},
+		{"create", "dev.hidden", "new", "", "", ErrKeyExists},
+		{"exec", "", "", "", "unknown", ErrExecutor},
+		{"create", "dev.gh-token", "new", "", "", ErrPolicy},
+		{"create", "admin.missing", "new", "", "", ErrPolicy},
 	} {
 		r := Request{Version: Version, Op: c.op, Key: c.key, Value: c.value, Target: c.target, Executor: c.id}
 		_, e := Call(h.addr, h.operator, r, provider)
-		if !errors.Is(e, c.want) || e.Error() != c.msg {
+		if !errors.Is(e, c.want) || e != c.want {
 			t.Fatalf("wrong %s classification", c.op)
 		}
 	}
@@ -91,7 +95,7 @@ func TestOperatorErrors(t *testing.T) {
 		}
 	}
 	h.s.keys.Zeroize()
-	if _, e := Call(h.addr, h.operator, r, provider); !errors.Is(e, ErrVault) {
+	if _, e := Call(h.addr, h.operator, r, provider); !errors.Is(e, ErrLocked) {
 		t.Fatal("unavailable vault")
 	}
 	for code, want := range map[string]error{"rate limited": ErrRateLimited, codeExpired: ErrExpired, "OUTCOME_UNKNOWN": ErrUnknown} {
@@ -101,5 +105,61 @@ func TestOperatorErrors(t *testing.T) {
 	}
 	if requestError(r, "operation refused").Error() != "operation refused" {
 		t.Fatal("misclassified legacy refusal")
+	}
+}
+
+func TestLookupFailureBoundaries(t *testing.T) {
+	h := setup(t)
+	for _, op := range []string{"has", "metadata"} {
+		for _, k := range []string{"dev.hidden", "dev.missing"} {
+			r := Request{Version: Version, Op: op, Key: k}
+			for _, cfg := range []*tls.Config{h.other, h.agent} {
+				out, e := Call(h.addr, cfg, r, nil)
+				if e == nil || errors.Is(e, ErrKeyNotFound) || strings.Contains(e.Error(), k) || len(out.Entries) != 0 {
+					t.Fatal("unregistered client learned target state")
+				}
+			}
+			if requestError(r, "operation refused") != ErrRefused || requestError(r, "private-fixture") != ErrRefused {
+				t.Fatal("legacy or unknown refusal misclassified")
+			}
+		}
+	}
+	h.s.keys.Zeroize()
+	if status, e := Call(h.addr, h.operator, Request{Version: Version, Op: "status"}, nil); e != nil || status.Status != "locked" {
+		t.Fatal("lost locked status")
+	}
+	if _, e := Call(h.addr, h.operator, reveal(), nil); !errors.Is(e, ErrLocked) {
+		t.Fatal("locked approval preflight")
+	}
+}
+
+func TestLookupUnavailableVault(t *testing.T) {
+	h := setup(t)
+	for _, data := range []string{"", "{", `{"version":1}`, `{"version":1,"secrets":null}`} {
+		path := h.s.vault.VaultPath()
+		if data == "" {
+			must(t, os.Remove(path))
+		} else {
+			must(t, os.WriteFile(path, []byte(data), 0600))
+		}
+		for _, op := range []string{"has", "metadata"} {
+			_, err := Call(h.addr, h.operator, Request{Version: Version, Op: op, Key: "dev.missing"}, nil)
+			if !errors.Is(err, ErrVault) {
+				t.Fatal("unavailable vault reported as missing key")
+			}
+		}
+	}
+}
+
+func TestLookupQuotaBeforeExistence(t *testing.T) {
+	h := setup(t)
+	h.s.mu.Lock()
+	h.s.limits["operator"] = &quota{start: time.Now(), used: h.p.Identities["operator"].Rate}
+	h.s.mu.Unlock()
+	for _, k := range []string{"dev.hidden", "dev.missing"} {
+		_, err := Call(h.addr, h.operator, Request{Version: Version, Op: "has", Key: k}, nil)
+		if !errors.Is(err, ErrRateLimited) {
+			t.Fatal("quota bypass")
+		}
 	}
 }

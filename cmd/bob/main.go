@@ -82,11 +82,11 @@ func usage() {
 	fmt.Fprintf(w, row, "-h, --help", "display help for command")
 	fmt.Fprintf(w, row, "-V, --version", "print version and exit")
 
-	fmt.Fprintln(w, "v4: policy-check FILE | policy-upgrade FILE | policy-apply FILE | inspect CERT | revoke ID | sign-operator CSR --spki HEX --out FILE | migrate-v4 SOURCE_DIR")
+	fmt.Fprintln(w, "Wire 401: policy-check FILE | policy-upgrade FILE | policy-apply FILE | inspect CERT | revoke ID | sign-operator CSR --spki HEX --out FILE | migrate-v4 SOURCE_DIR")
 	fmt.Fprint(w, "\nCommands:\n")
 	fmt.Fprintf(w, row, "ca init [options]", "Create the private CA — the trust root for everyone")
 	fmt.Fprintf(w, row, "init [options]", "Generate + wrap the master key, mint the server cert")
-	fmt.Fprintf(w, row, "serve [--log-level LEVEL] [--workstation-uid UID] [options]", "Unlock the master key and run the v4 capability service (-D to daemonize)")
+	fmt.Fprintf(w, row, "serve [--log-level LEVEL] [--workstation-uid UID] [options]", "Unlock the master key and run the Wire 401 service (-D to daemonize)")
 	fmt.Fprintf(w, row, "rotate-master-password", "New password + new K (lazy rewrap). --keep-key keeps the old behavior (password only).")
 	fmt.Fprintf(w, row, "rotate-master-key", "Add a fresh K under the same password; --finalize <id> retires an old K.")
 	fmt.Fprintf(w, row, "list-keys", "Show K versions in envelope.json (no password needed).")
@@ -261,7 +261,7 @@ func cmdInit(args []string) error {
 	if err := writeServerPair(d, authority, hostList); err != nil {
 		return err
 	}
-	fmt.Println("Install a v4 policy and migrate an authenticated vault before serving.")
+	fmt.Println("Install a Wire 401 policy and migrate an authenticated vault before serving.")
 	return nil
 }
 

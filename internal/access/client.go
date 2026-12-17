@@ -13,22 +13,31 @@ import (
 // Stable error codes use the existing wire 401 error string. Context is
 // added locally only from validated request fields, never server text.
 const (
-	codeMissing  = "KEY_NOT_FOUND"
-	codeExists   = "KEY_ALREADY_EXISTS"
-	codeExecutor = "EXECUTOR_NOT_ALLOWED"
-	codeVault    = "VAULT_UNAVAILABLE"
-	codeExpired  = "APPROVAL_EXPIRED"
+	codeMissing        = "KEY_NOT_FOUND"
+	codeExists         = "KEY_ALREADY_EXISTS"
+	codeExecutor       = "EXECUTOR_NOT_ALLOWED"
+	codeLocked         = "VAULT_LOCKED"
+	codeVault          = "VAULT_UNAVAILABLE"
+	codeApprovalDenied = "APPROVAL_DENIED"
+	codeExpired        = "APPROVAL_EXPIRED"
 )
 
 var (
-	ErrKeyNotFound = errors.New("key not found")
-	ErrKeyExists   = errors.New("key already exists")
-	ErrExecutor    = errors.New("executor not allowed")
-	ErrVault       = errors.New("vault unavailable")
-	ErrRateLimited = errors.New("rate limited")
-	ErrUnknown     = errors.New("OUTCOME_UNKNOWN: verify the result before any retry")
-	ErrPolicy      = errors.New("Bob denied authorization; check policy and registration")
-	ErrUnavailable = errors.New("Bob unavailable or connection closed; check service and registration")
+	ErrKeyNotFound         = errors.New("key not found")
+	ErrKeyExists           = errors.New("key already exists")
+	ErrExecutor            = errors.New("executor not allowed")
+	ErrLocked              = errors.New("vault locked")
+	ErrVault               = errors.New("vault unavailable")
+	ErrRateLimited         = errors.New("rate limit exceeded")
+	ErrRefused             = errors.New("operation refused")
+	ErrExecutorRefused     = errors.New("executor refused")
+	ErrExecutorUnavailable = errors.New("executor unavailable")
+	ErrCapacity            = errors.New("capacity")
+	ErrInvalidOperation    = errors.New("v4 required or invalid operation")
+	ErrUnknown             = errors.New("operation outcome unknown; verify before retrying")
+	ErrApprovalDenied      = errors.New("approval denied")
+	ErrPolicy              = errors.New("authorization denied")
+	ErrUnavailable         = errors.New("Bob unavailable")
 )
 
 func requestError(r Request, code string) error {
@@ -36,29 +45,38 @@ func requestError(r Request, code string) error {
 	case codeMissing:
 		if validKey(r.Key) {
 			switch r.Op {
-			case "overwrite":
-				return fmt.Errorf("%w: %s; use 'alice set' to create it", ErrKeyNotFound, r.Key)
-			case "reveal", "delete":
-				return fmt.Errorf("%w: %s", ErrKeyNotFound, r.Key)
+			case "overwrite", "has", "metadata", "reveal", "delete":
+				return ErrKeyNotFound
 			}
 		}
 	case codeExists:
 		if r.Op == "create" && validKey(r.Key) {
-			return fmt.Errorf("%w: %s; use --force to overwrite", ErrKeyExists, r.Key)
+			return ErrKeyExists
 		}
 	case codeExecutor:
 		if r.Op == "exec" && Name(r.Executor) {
-			return fmt.Errorf("%w: %s", ErrExecutor, r.Executor)
+			return ErrExecutor
+		}
+	case codeLocked:
+		rule, ok := Classify(r.Op)
+		if ok && (rule.RequiresApproval || r.Op == "create") {
+			return ErrLocked
 		}
 	case codeVault:
 		return ErrVault
+	case codeApprovalDenied:
+		if rule, ok := Classify(r.Op); ok && rule.RequiresApproval {
+			return ErrApprovalDenied
+		}
 	case codeExpired:
-		return ErrExpired
+		if rule, ok := Classify(r.Op); ok && rule.RequiresApproval {
+			return ErrExpired
+		}
 	}
-	return responseError(r.Op, code)
+	return responseError(code)
 }
 
-func responseError(op, code string) error {
+func responseError(code string) error {
 	switch code {
 	case "OUTCOME_UNKNOWN":
 		return ErrUnknown
@@ -66,14 +84,33 @@ func responseError(op, code string) error {
 		return ErrPolicy
 	case "rate limited":
 		return ErrRateLimited
-	case "capacity", "executor refused", "executor unavailable", "v4 required or invalid operation":
-		return errors.New(code)
-	case "operation refused":
-		if op == "has" {
-			return errors.New("无法确认密钥是否存在，密钥可能不存在或 Vault 当前不可用。（Bob: operation refused）")
-		}
+	case "capacity":
+		return ErrCapacity
+	case "executor refused":
+		return ErrExecutorRefused
+	case "executor unavailable":
+		return ErrExecutorUnavailable
+	case "v4 required or invalid operation":
+		return ErrInvalidOperation
 	}
-	return errors.New("operation refused")
+	return ErrRefused
+}
+
+// CheckKey only echoes short, printable ASCII candidates. Never echo control
+// sequences, arbitrary input blobs or imported values.
+func CheckKey(k string) error {
+	if validKey(k) {
+		return nil
+	}
+	if len(k) > 0 && len(k) <= 128 {
+		for _, c := range k {
+			if c < 0x21 || c > 0x7e {
+				return errors.New("invalid key")
+			}
+		}
+		return fmt.Errorf("invalid key: %s", k)
+	}
+	return errors.New("invalid key")
 }
 
 // Call performs one operation on a fresh connection. No retries after writing.
@@ -122,6 +159,12 @@ func Call(addr string, cfg *tls.Config, r Request, p Provider) (Response, error)
 		}
 		if out.Error != "" {
 			clear(out.RevealBytes)
+			if out.Status != "" || out.Challenge != nil || out.Plaintext != "" || out.RevealBytes != nil || out.Entries != nil || out.Identity != "" || out.Role != "" || out.Revision != 0 || out.Rate != 0 || out.Fingerprint != "" {
+				return Response{}, failure
+			}
+			if out.Error == codeApprovalDenied && step != 1 {
+				return Response{}, failure
+			}
 			return Response{}, requestError(r, out.Error)
 		}
 		terminal := r.Op == "reveal" && r.Target == TerminalTarget
@@ -152,5 +195,5 @@ func Call(addr string, cfg *tls.Config, r Request, p Provider) (Response, error)
 	return Response{}, denied
 }
 
-// OperatorError formats a classified refusal using only validated local fields.
+// OperatorError validates a public wire code without rendering request data.
 func OperatorError(r Request, code string) error { return requestError(r, code) }

@@ -35,7 +35,7 @@ for target in darwin-arm64 linux-arm64 linux-amd64; do
     cp "$tmp/codecs/$target" "$pkg/scripts/codecs/"
     CGO_ENABLED=0 go build -trimpath -o "$pkg/alice" ./cmd/alice
     CGO_ENABLED=1 scripts/cryptokit.sh signer-build "$pkg/alice-signer"
-    "$pkg/alice-signer" version | grep -F "1.0.0 IPC 1 wire 401"
+    "$pkg/alice-signer" version | grep -F "1.0.1 IPC 1 wire 401"
     cp -R scripts/candidates "$pkg/scripts/"
     go build -trimpath -o "$pkg/bob" ./cmd/bob
     for binary in "$pkg/alice" "$pkg/bob" "$pkg/scripts/codecs/darwin-arm64"; do

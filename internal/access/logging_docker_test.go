@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -17,6 +18,23 @@ import (
 	"github.com/creack/pty"
 	"github.com/kaka-milan-22/AnB/v5/internal/crypto"
 )
+
+func TestBobLookupDocker(t *testing.T) {
+	h := setup(t)
+	testBobDocker(t, h, func(t *testing.T, addr string) {
+		for _, op := range []string{"has", "metadata"} {
+			r := Request{Version: Version, Op: op, Key: "dev.test"}
+			if _, err := Call(addr, h.operator, r, nil); !errors.Is(err, ErrKeyNotFound) {
+				t.Fatal("missing classification")
+			}
+			r.Key = "dev.hidden"
+			out, err := Call(addr, h.operator, r, nil)
+			if err != nil || len(out.Entries) != 1 || out.Entries[0].Key != r.Key || out.Plaintext != "" || out.RevealBytes != nil {
+				t.Fatal("invalid public lookup")
+			}
+		}
+	}, "default")
+}
 
 // Use only an explicitly selected local image, anonymous volume, random host
 // port and disposable credentials. Never attach to a pre-existing container.

@@ -58,6 +58,12 @@ func config(name string) (profile, *tls.Config, *hardware.Device, error) {
 		return p, nil, nil, bad
 	}
 	dir := filepath.Join(signeripc.Base, "profiles", name)
+	if signeripc.ProtectedDir(filepath.Dir(dir)) != nil {
+		return p, nil, nil, bad
+	}
+	if _, e := os.Lstat(dir); errors.Is(e, os.ErrNotExist) {
+		return p, nil, nil, errNoProfile
+	}
 	if signeripc.Protected(filepath.Join(dir, "profile.json"), filepath.Join(dir, "ca.crt"), filepath.Join(dir, "client.crt")) != nil {
 		return p, nil, nil, bad
 	}

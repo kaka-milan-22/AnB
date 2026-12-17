@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 
 	"github.com/kaka-milan-22/AnB/v5/internal/access"
@@ -18,10 +19,10 @@ const MaxRequest = 2 << 20
 const MaxResponse = 8 << 20
 
 var (
-	Invalid  = errors.New("invalid signer message")
-	Upgrade  = errors.New("this operation requires a newer alice-signer")
-	Lost     = errors.New("alice-signer stopped or timed out")
-	Terminal = errors.New("requires stdin, stdout and stderr on the same foreground terminal")
+	Invalid  = errors.New("invalid argument")
+	Upgrade  = errors.New("incompatible signer version")
+	Lost     = errors.New("signer unavailable")
+	Terminal = errors.New("interactive terminal required")
 )
 
 type Request struct {
@@ -175,7 +176,23 @@ func (q Request) Error(code string) error {
 		if e != nil {
 			return Invalid
 		}
-		return access.OperatorError(r, map[string]string{"missing": "KEY_NOT_FOUND", "exists": "KEY_ALREADY_EXISTS", "executor": "EXECUTOR_NOT_ALLOWED"}[code])
+		err := access.OperatorError(r, map[string]string{"missing": "KEY_NOT_FOUND", "exists": "KEY_ALREADY_EXISTS", "executor": "EXECUTOR_NOT_ALLOWED"}[code])
+		// Only the CLI renders identifiers from its own validated request.
+		switch err {
+		case access.ErrKeyNotFound:
+			if r.Op == "overwrite" {
+				return fmt.Errorf("%w: %s; use 'alice set' to create it", err, r.Key)
+			}
+			return fmt.Errorf("%w: %s", err, r.Key)
+		case access.ErrKeyExists:
+			return fmt.Errorf("%w: %s; use --force to overwrite", err, r.Key)
+		case access.ErrExecutor:
+			return fmt.Errorf("%w: %s", err, r.Executor)
+		default:
+			return Failure(q.Operation)
+		}
+	case "locked":
+		return access.ErrLocked
 	case "unknown":
 		return access.ErrUnknown
 	case "policy":
@@ -188,22 +205,31 @@ func (q Request) Error(code string) error {
 		return access.ErrRateLimited
 	case "unavailable":
 		return access.ErrUnavailable
+	case "profile-missing":
+		return errors.New("profile not found")
+	case "approval-denied":
+		return access.ErrApprovalDenied
+	case "touch-unavailable":
+		return errors.New("Touch ID unavailable")
+	case "touch-failed":
+		return errors.New("Touch ID authentication failed")
 	case "profile":
-		return errors.New("invalid or unenrolled v4 profile")
+		return errors.New("invalid or unenrolled profile")
 	case "keychain":
 		return errors.New("protected CryptoKit state unavailable; check enrollment, signature and Keychain access")
-	case "cancel":
+	case "cancel", "touch-cancel":
 		return errors.New("approval cancelled")
-	case "touch-cancel":
-		return errors.New("Touch ID cancelled")
 	case "touch":
 		return errors.New("Touch ID authentication failed or unavailable")
 	case "delivery":
 		return errors.New("approved delivery failed; verify destination before retry")
 	case "refused":
-		return access.OperatorError(access.Request{Op: q.Operation}, "operation refused")
-	case "executor refused", "executor unavailable", "capacity", "v4 required or invalid operation":
-		return errors.New(code)
+		// Signer 1.0.0 loses some Bob codes here. Never infer absence from the operation.
+		return access.ErrRefused
+	case "v4 required or invalid operation":
+		return Invalid
+	case "executor refused", "executor unavailable", "capacity":
+		return access.OperatorError(access.Request{Op: q.Operation}, code)
 	default:
 		return Failure(q.Operation)
 	}

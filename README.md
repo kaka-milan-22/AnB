@@ -2,12 +2,12 @@
 
 Alice 是唯一受支持的客户端，Bob 是唯一授权中心。每个环境注册一个 Identity。同一 UID 下的用户、脚本和 AI 工具使用相同的命令和权限。当前源码使用 **wire / Policy 401**，首次从单体 Alice 迁移需重新 enrollment，之后兼容的 CLI 可独立升级。
 
-## v5.0.0
+## v5.0.1
 
-[下载与校验](https://github.com/kaka-milan-22/AnB/releases/tag/v5.0.0) · [Docker](docs/v4/docker.md) · [备份与恢复](docs/v4/backup.md) · [升级说明](docs/v4/release.md)
+[下载与校验](https://github.com/kaka-milan-22/AnB/releases/tag/v5.0.1) · [Docker](docs/v4/docker.md) · [备份与恢复](docs/v4/backup.md) · [升级说明](docs/v4/release.md)
 
 ```text
-Alice CLI → IPC v1 → alice-signer 1.0.0 → mTLS / Wire 401 → Bob
+Alice CLI → IPC v1 → alice-signer 1.0.1 → mTLS / Wire 401 → Bob
 ```
 
 | 操作 | 授权 |
@@ -18,14 +18,21 @@ Alice CLI → IPC v1 → alice-signer 1.0.0 → mTLS / Wire 401 → Bob
 | 文件和进程明文操作 | 额外要求 isolated_console |
 | Policy、证书和 Allowlist | 离线 Administrator |
 
-macOS arm64 提供硬件客户端。Bob 支持 Linux arm64 和 amd64。Wire 401 是协议编号，与产品版本独立。旧 Wire 4 部署先读 [迁移指南](docs/v4/operations.md)，备份并验证恢复。已采用分离式 signer 的环境只需更新兼容的 CLI，**不要覆盖已绑定 Keychain ACL 的 signer**。同版本重新构建也可能改变 CDHash。
+macOS arm64 提供硬件客户端。Bob 支持 Linux arm64 和 amd64。Wire 401 是协议编号，与产品版本独立。旧 Wire 4 部署先读 [迁移指南](docs/v4/operations.md)，备份并验证恢复。兼容的 CLI 可以独立升级。**不要直接覆盖已绑定 Keychain ACL 的 signer**。同版本重新构建也可能改变 CDHash。
+
+### 从 v5.0.0 升级
+
+只更新 CLI 即可获得英文终端提示。要让 `alice has dev.test` 和 `alice get dev.test` 对缺失的 Key 都返回 `alice: key not found: dev.test`，需要 Bob v5.0.1 和 signer 1.0.1。旧 signer 已丢弃的错误原因无法恢复，CLI 会返回 `alice: operation refused`。两种结果均以非零状态退出，不会触发 Touch ID 或额外查询。
+
+升级 signer 前先验证备份和恢复，保留旧 signer 原件。新 CDHash 需要安排新的 Dual Key enrollment、离线签发和更高 revision 的 Policy 切换，同时吊销旧凭据。Vault 格式、Wire 401、IPC 1 和 Executor Allowlist 保持不变。详见 [错误分类与升级](docs/v4/cli-messages.md) 和 [signer 安装](docs/v4/signer.md)。
 
 ## CLI
 
 ```sh
 alice status
 alice policy check
-alice list
+alice list                   # 默认每行一个 Key，管道和重定向相同
+alice list --json            # 需要结构化输出时显式指定
 alice has dev.example
 alice get dev.example
 alice set dev.example

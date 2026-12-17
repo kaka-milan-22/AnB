@@ -47,10 +47,12 @@ func (d *Device) TLS() crypto.Signer              { return d.tls }
 func (d *Device) ApprovalPublic() ([]byte, error) { return d.approval.public.Bytes() }
 
 var (
-	ErrCancelled      = errors.New("approval cancelled")
-	ErrTouchCancelled = errors.New("Touch ID cancelled")
-	ErrTouchFailed    = errors.New("Touch ID authentication failed or unavailable")
-	reviewing         atomic.Bool
+	ErrCancelled        = errors.New("approval cancelled")
+	ErrTouchUnavailable = errors.New("Touch ID unavailable")
+	ErrTouchRejected    = errors.New("Touch ID authentication failed")
+	ErrTouchCancelled   = errors.New("Touch ID cancelled")
+	ErrTouchFailed      = errors.New("Touch ID authentication failed or unavailable")
+	reviewing           atomic.Bool
 )
 
 func (d *Device) Approve(c access.Challenge) ([]byte, error) {

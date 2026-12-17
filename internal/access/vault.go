@@ -23,10 +23,7 @@ func (s *Service) perform(t *transaction) Response {
 		}
 		return out
 	}
-	if !s.vault.VaultExists() {
-		return unavailable
-	}
-	v, e := s.vault.Load()
+	v, e := s.vault.LoadExisting()
 	if e != nil || v.Version != localvault.Version || v.Secrets == nil {
 		return unavailable
 	}
@@ -58,13 +55,13 @@ func (s *Service) perform(t *transaction) Response {
 			}
 			out.Entries = append(out.Entries, m)
 		}
-		if r.Key != "" && len(out.Entries) == 0 {
-			return fail
+		if (r.Op == "has" || r.Op == "metadata") && len(out.Entries) == 0 {
+			return Response{Error: codeMissing}
 		}
 		return out
 	case "create", "overwrite", "import", "delete":
 		if !s.keys.Unlocked() {
-			return unavailable
+			return Response{Error: codeLocked}
 		}
 		if r.Op == "create" {
 			if _, exists := v.Get(r.Key); exists {

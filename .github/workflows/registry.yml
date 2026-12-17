@@ -6,7 +6,7 @@ env:
   IMAGE: ghcr.io/kaka-milan-22/anb-bob
 jobs:
   native:
-    if: github.ref == 'refs/tags/v5.0.0'
+    if: github.ref == 'refs/tags/v5.0.1'
     strategy:
       fail-fast: false
       matrix:
@@ -31,14 +31,14 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          test "$(git describe --exact-match HEAD)" = v5.0.0
+          test "$(git describe --exact-match HEAD)" = v5.0.1
           git merge-base --is-ancestor HEAD origin/main
           test "$(go env GOARCH)" = "$ARCH"
           go mod verify
           go install filippo.io/age/cmd/...@v1.4.0
           mkdir "$RUNNER_TEMP/context"
           CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/context/bob" ./cmd/bob
-          "$RUNNER_TEMP/context/bob" version | grep -F 'bob v5.0.0 (commit '
+          "$RUNNER_TEMP/context/bob" version | grep -F 'bob v5.0.1 (commit '
           sha256sum "$RUNNER_TEMP/context/bob"
           test "$(ls -A "$RUNNER_TEMP/context")" = bob
           test ! -L "$RUNNER_TEMP/context/bob"
@@ -90,12 +90,12 @@ jobs:
         run: |
           set -euo pipefail
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker buildx imagetools create -t "$IMAGE:5.0.0" -t "$IMAGE:5" -t "$IMAGE:latest" \
+          docker buildx imagetools create -t "$IMAGE:5.0.1" -t "$IMAGE:5" -t "$IMAGE:latest" \
             "$IMAGE:build-$GITHUB_RUN_ID-amd64" "$IMAGE:build-$GITHUB_RUN_ID-arm64"
-          for tag in 5.0.0 5 latest; do
+          for tag in 5.0.1 5 latest; do
             docker buildx imagetools inspect --raw "$IMAGE:$tag" > "$tag.json"
           done
-          cmp 5.0.0.json 5.json
+          cmp 5.0.1.json 5.json
           cmp 5.json latest.json
           index=sha256:$(sha256sum latest.json | cut -d' ' -f1)
           docker buildx imagetools inspect "$IMAGE@$index"
@@ -140,5 +140,5 @@ jobs:
           echo "PULLED linux/$arch $local_id"
           test "$local_id" = "$config" || test "$local_id" = "$digest" || test "$local_id" = "$index"
           echo "linux/$arch $local_id" >> scripts/trusted-images.txt
-          docker run --rm --network none "$ref" version | grep -F "bob v5.0.0 (commit $(git rev-parse --short=12 HEAD),"
+          docker run --rm --network none "$ref" version | grep -F "bob v5.0.1 (commit $(git rev-parse --short=12 HEAD),"
           ANB_TEST_DEFAULT_PINS=1 scripts/check-image.sh "$ref"

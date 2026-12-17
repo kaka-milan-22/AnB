@@ -26,6 +26,12 @@ const owner = 0
 // Check every component before opening a profile, binary or pin. The
 // permission bits alone cannot exclude an additional macOS write ACL.
 func Protected(paths ...string) error {
+	return protected(false, paths...)
+}
+
+func ProtectedDir(path string) error { return protected(true, path) }
+
+func protected(directory bool, paths ...string) error {
 	seen := map[string]bool{}
 	args := []string{"-lde"}
 	for _, path := range paths {
@@ -34,7 +40,7 @@ func Protected(paths ...string) error {
 		}
 		for p := path; !seen[p]; p = filepath.Dir(p) {
 			st, e := os.Lstat(p)
-			if e != nil || st.Sys().(*syscall.Stat_t).Uid != owner || st.Mode().Perm()&0022 != 0 || st.Mode()&os.ModeSymlink != 0 || (p == path && !st.Mode().IsRegular()) || (p != path && !st.IsDir()) {
+			if e != nil || st.Sys().(*syscall.Stat_t).Uid != owner || st.Mode().Perm()&0022 != 0 || st.Mode()&os.ModeSymlink != 0 || (p == path && !directory && !st.Mode().IsRegular()) || ((directory || p != path) && !st.IsDir()) {
 				return Untrusted
 			}
 			if p == Path && (st.Mode().Perm() != 0755 || st.Sys().(*syscall.Stat_t).Gid != 0 || st.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0) {

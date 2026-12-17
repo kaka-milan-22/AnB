@@ -1,5 +1,14 @@
 # Changelog
 
+## v5.0.1 — English CLI diagnostics
+
+* Output change: `alice list` prints one key per line, including through pipes. Scripts parsing JSON must use `alice list --json`.
+* Alice reports ambiguous legacy failures as `operation refused` in English. It never infers key absence or makes a follow-up request. Known errors retain nonzero exit status. The wire code `OUTCOME_UNKNOWN` displays as `operation outcome unknown; verify before retrying`.
+* Bob returns the existing `KEY_NOT_FOUND` for authorized has and metadata lookups on a readable vault. A missing or invalid vault returns `VAULT_UNAVAILABLE`.
+* Signer 1.0.1 passes approved error codes to Alice and uses English confirmation text. Bob distinguishes a locked key store from an unreadable vault and invalid approval signatures from policy refusals. Wire 401, IPC v1 and the vault format are unchanged.
+* CLI-only upgrades preserve the enrolled signer. Full diagnostics require the new Bob and signer. Plan fresh enrollment, certificate issuance and policy rotation before changing an ad-hoc signer.
+* See [compatibility and rollback](docs/v4/cli-messages.md).
+
 ## AnB v5.0.0 — One identity, independent hardware signer
 
 Alice now starts alice-signer 1.0.0 on demand over private IPC v1. The signer owns mTLS, native confirmation, Secure Enclave keys and terminal delivery. Compatible CLI updates keep the installed signer and its Keychain ACL.

@@ -145,3 +145,16 @@ func TestTamperRestartExpiry(t *testing.T) {
 		t.Fatal("survived restart")
 	}
 }
+
+func TestInvalidApprovalClassification(t *testing.T) {
+	h := setup(t)
+	_, err := Call(h.addr, h.operator, reveal(), mockApproval{key: h.operator.Certificates[0].PrivateKey.(*ecdsa.PrivateKey)})
+	if err != ErrApprovalDenied {
+		t.Fatalf("unexpected classification: %v", err)
+	}
+	for _, code := range []string{codeLocked, codeApprovalDenied, codeExpired} {
+		if requestError(Request{Op: "has", Key: "dev.test"}, code) != ErrRefused {
+			t.Fatal("invalid query classification")
+		}
+	}
+}

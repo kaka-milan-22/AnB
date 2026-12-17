@@ -21,6 +21,13 @@ func authenticationError(_ error: Error) -> Int32 {
             || (e.domain == NSOSStatusErrorDomain && e.code == Int(errSecUserCanceled)) {
             return -1
         }
+        if e.domain == LAError.errorDomain {
+            switch LAError.Code(rawValue: e.code) {
+            case .authenticationFailed: return -4
+            case .biometryNotAvailable, .biometryNotEnrolled, .biometryLockout: return -3
+            default: break
+            }
+        }
         guard let inner = e.userInfo[NSUnderlyingErrorKey] as? NSError else { break }
         e = inner
     }
@@ -47,7 +54,7 @@ public func operate(_ purpose: Int32, _ block: UnsafeMutablePointer<UInt8>, _ co
         if approval && (digest != nil || count == 0) {
             ctx.localizedReason = String(cString: reason)
             guard ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil),
-                  ctx.biometryType == .touchID else { return -2 }
+                  ctx.biometryType == .touchID else { return -3 }
         }
         do {
             let key: Key

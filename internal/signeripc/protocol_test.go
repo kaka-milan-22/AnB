@@ -102,3 +102,52 @@ func TestRejectReplacement(t *testing.T) {
 		t.Fatal("accepted alternate path")
 	}
 }
+
+func TestPublicErrorMessages(t *testing.T) {
+	for _, tc := range []struct{ op, code, want string }{
+		{"has", "missing", "key not found: dev.test"},
+		{"metadata", "missing", "key not found: dev.test"},
+		{"has", "refused", "operation refused"},
+		{"metadata", "refused", "operation refused"},
+		{"reveal", "missing", "key not found: dev.test"},
+		{"delete", "missing", "key not found: dev.test"},
+		{"overwrite", "missing", "key not found: dev.test; use 'alice set' to create it"},
+		{"create", "exists", "key already exists: dev.test; use --force to overwrite"},
+		{"exec", "executor", "executor not allowed: unknown"},
+		{"exec", "executor unavailable", "executor unavailable"},
+		{"status", "policy", "authorization denied"},
+		{"status", "profile-missing", "profile not found"},
+		{"delete", "touch-unavailable", "Touch ID unavailable"},
+		{"delete", "touch-failed", "Touch ID authentication failed"},
+		{"delete", "approval-denied", "approval denied"},
+		{"status", "profile", "invalid or unenrolled profile"},
+		{"delete", "cancel", "approval cancelled"},
+		{"delete", "touch-cancel", "approval cancelled"},
+		{"delete", "touch", "Touch ID authentication failed or unavailable"},
+		{"delete", "expired", "approval expired"},
+		{"status", "rate", "rate limit exceeded"},
+		{"delete", "locked", "vault locked"},
+		{"create", "missing", "operation outcome unknown; verify before retrying"},
+		{"status", "vault", "vault unavailable"},
+		{"status", "unavailable", "Bob unavailable"},
+		{"status", "upgrade", "incompatible signer version"},
+		{"reveal", "terminal", "interactive terminal required"},
+		{"status", "invalid", "invalid argument"},
+		{"delete", "unknown", "operation outcome unknown; verify before retrying"},
+		{"overwrite", "private-fixture", "operation outcome unknown; verify before retrying"},
+		{"has", "private-fixture", "signer unavailable"},
+	} {
+		q := Request{Version: Version, Operation: tc.op, Profile: "test", Key: "dev.test"}
+		switch tc.op {
+		case "create", "overwrite":
+			q.Value = "private-fixture"
+		case "exec":
+			q.Executor = "unknown"
+			q.Key = ""
+		}
+		err := q.Error(tc.code)
+		if err == nil || err.Error() != tc.want {
+			t.Errorf("unexpected public message for %s/%s", tc.op, tc.code)
+		}
+	}
+}

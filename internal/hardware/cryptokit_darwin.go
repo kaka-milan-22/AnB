@@ -65,6 +65,12 @@ func sealedOperation(approval bool, block []byte, create bool, digest []byte, re
 	if n == -1 {
 		return nil, nil, ErrTouchCancelled
 	}
+	if n == -3 {
+		return nil, nil, ErrTouchUnavailable
+	}
+	if n == -4 {
+		return nil, nil, ErrTouchRejected
+	}
 	if n == -2 {
 		return nil, nil, ErrTouchFailed
 	}

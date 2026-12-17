@@ -1,10 +1,6 @@
 import AppKit
 import SwiftUI
 
-var prefersChinese: Bool {
-  Locale.preferredLanguages.first?.hasPrefix("zh") == true
-}
-
 // Exact projection of the verified v4 challenge. Never pass a Request or a
 // Response here. The same immutable model supplies the window and LA reason.
 struct Review: Decodable {
@@ -30,57 +26,55 @@ struct Review: Decodable {
 
 struct Copy {
   let item: Review
-  let zh: Bool
-  func l(_ cn: String, _ en: String) -> String { zh ? cn : en }
   var style: (title: String, symbol: String, color: Color, warning: String) {
     switch item.Operation {
     case "overwrite":
       return (
-        l("覆盖密钥", "Overwrite secret"), "exclamationmark.triangle", .orange,
-        l("现有值将被替换。", "The current value will be replaced.")
+        "Overwrite secret", "exclamationmark.triangle", .orange,
+        "The current value will be replaced."
       )
     case "delete":
       return (
-        l("删除密钥", "Delete secret"), "trash", .red,
-        l("删除后无法在此撤销。", "This deletion cannot be undone here.")
+        "Delete secret", "trash", .red,
+        "This deletion cannot be undone here."
       )
     case "reveal":
       return (
-        l("查看密钥", "Reveal Secret"), "eye", .orange,
-        l("密钥将显示在当前终端，并可能保留在终端滚动历史中。", "The secret will be displayed in the current terminal and may remain in terminal scrollback.")
+        "Reveal Secret", "eye", .orange,
+        "The secret will be displayed in the current terminal and may remain in terminal scrollback."
       )
     case "import":
       return (
-        l("导入密钥", "Import secrets"), "square.and.arrow.down", .mint, l("仅创建新密钥", "Create only")
+        "Import secrets", "square.and.arrow.down", .mint, "Create only"
       )
     case "template", "write":
       return (
-        l("导出密钥", "Export secrets"), "doc.badge.arrow.up", .orange,
-        l("目标文件将包含明文。", "Destination will contain plaintext.")
+        "Export secrets", "doc.badge.arrow.up", .orange,
+        "Destination will contain plaintext."
       )
     case "run", "shell":
       return (
-        l("运行命令", "Run command"), "terminal", .orange,
-        l("目标进程将获得明文。", "The process will receive plaintext.")
+        "Run command", "terminal", .orange,
+        "The process will receive plaintext."
       )
     default:
-      return (l("检查敏感内容", "Inspect sensitive content"), "checkmark.shield", .orange, l("将解密并检查全部密钥，输出可能包含敏感内容。", "All secrets will be decrypted for inspection. Output may be sensitive."))
+      return ("Inspect sensitive content", "checkmark.shield", .orange, "All secrets will be decrypted for inspection. Output may be sensitive.")
     }
   }
   var destination: String {
     switch item.Target {
     case "Bob vault": return "Bob Vault"
-    case "Interactive Terminal": return l("当前交互式终端", "Interactive Terminal")
+    case "Interactive Terminal": return "Interactive Terminal"
     default:
       return item.Target
     }
   }
   var reason: String {
     if ["write", "template", "shell", "run", "redact", "scan", "read"].contains(item.Operation) {
-      return l("批准", "Approve ") + style.title + " · " + item.Operation + " · " + item.ID.prefix(8)
+      return "Approve " + style.title + " · " + item.Operation + " · " + item.ID.prefix(8)
     }
-    let target = (item.Keys.count == 1 ? item.Keys[0] : l("\(item.Keys.count) 项", "\(item.Keys.count) keys"))
-    return l("批准\(style.title) \(target)", "Approve: \(style.title) \(target)")
+    let target = (item.Keys.count == 1 ? item.Keys[0] : "\(item.Keys.count) keys")
+    return "Approve: \(style.title) \(target)"
   }
   var details: [(String, String)] {
     let c = item
@@ -150,14 +144,14 @@ struct ApprovalView: View {
       HStack {
         Label("AnB", systemImage: "shield.lefthalf.filled").fontWeight(.semibold)
         Spacer()
-        Text(copy.l("操作授权", "Operation approval"))
+        Text("Operation approval")
       }.foregroundStyle(.secondary)
       VStack(spacing: 9) {
         Image(systemName: style.symbol).font(.system(size: 29, weight: .medium))
           .foregroundStyle(style.color).frame(width: 60, height: 60)
           .background(style.color.opacity(0.13), in: Circle()).accessibilityHidden(true)
         Text(style.title).font(.title.bold()).accessibilityAddTraits(.isHeader)
-        Text(verbatim: copy.l("\(c.Requester) 请求\(style.title)", "Requested by \(c.Requester)"))
+        Text(verbatim: "Requested by \(c.Requester)")
           .foregroundStyle(.secondary)
         if !style.warning.isEmpty {
           Text(style.warning).foregroundStyle(style.color).multilineTextAlignment(.center)
@@ -165,30 +159,30 @@ struct ApprovalView: View {
       }
       VStack(alignment: .leading, spacing: 14) {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-          if c.Operation == "reveal" { Text(copy.l("密钥", "Key")).foregroundStyle(.secondary) }
+          if c.Operation == "reveal" { Text("Key").foregroundStyle(.secondary) }
           Image(systemName: "key.horizontal").foregroundStyle(style.color).accessibilityHidden(true)
-          Text(verbatim: c.Keys.isEmpty ? copy.l("无密钥", "No keys") : c.Keys.joined(separator: "\n"))
+          Text(verbatim: c.Keys.isEmpty ? "No keys" : c.Keys.joined(separator: "\n"))
             .font(.system(size: 14, weight: .medium, design: .monospaced)).fixedSize(
               horizontal: false, vertical: true)
           Spacer(minLength: 0)
         }.padding(14).background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 10))
-        row(copy.l("环境", "Environment"), c.Environment)
-        row(copy.l("请求者", "Requester"), c.Requester)
-        row(copy.l("操作", "Operation"), c.Operation == "reveal" ? style.title : c.Operation)
-        if c.Approver != c.Requester { row(copy.l("批准者", "Approver"), c.Approver) }
-        row(copy.l("目标", "Destination"), copy.destination)
+        row("Environment", c.Environment)
+        row("Requester", c.Requester)
+        row("Operation", c.Operation == "reveal" ? style.title : c.Operation)
+        if c.Approver != c.Requester { row("Approver", c.Approver) }
+        row("Destination", copy.destination)
         if seconds > 0 {
-          row(copy.l("有效期", "Expires in"), copy.l("\(seconds) 秒", "\(seconds) seconds"))
+          row("Expires in", "\(seconds) seconds")
             .monospacedDigit()
             .foregroundStyle(seconds <= 10 ? Color.orange : Color.primary)
         } else {
           Label(
-            copy.l("请求已过期，请重新发起。", "Expired. Start a new request."),
+            "Expired. Start a new request.",
             systemImage: "clock.badge.exclamationmark"
           ).foregroundStyle(.orange)
         }
         Divider()
-        DisclosureGroup(copy.l("技术详情", "Technical details"), isExpanded: $expanded) {
+        DisclosureGroup("Technical details", isExpanded: $expanded) {
           ScrollView {
             VStack(alignment: .leading, spacing: 12) {
               ForEach(copy.details, id: \.0) { pair in
@@ -204,12 +198,12 @@ struct ApprovalView: View {
       }
       Divider()
       HStack {
-        Button(copy.l("取消", "Cancel")) { finish(.cancel) }.keyboardShortcut(.cancelAction)
+        Button("Cancel") { finish(.cancel) }.keyboardShortcut(.cancelAction)
         Spacer()
         Button {
           finish(.approve)
         } label: {
-          Label(copy.l("使用 Touch ID 批准", "Approve with Touch ID"), systemImage: "touchid")
+          Label("Approve with Touch ID", systemImage: "touchid")
         }.buttonStyle(AuthorizeStyle(dangerous: c.Operation == "delete"))
           .disabled(seconds <= 0)
       }.controlSize(.large)
@@ -232,7 +226,7 @@ final class ReviewPanel: NSPanel, NSWindowDelegate {
     super.init(
       contentRect: NSRect(x: 0, y: 0, width: 456, height: 400),
       styleMask: [.titled, .closable], backing: .buffered, defer: false)
-    title = copy.l("AnB · 操作授权", "AnB · Operation approval")
+    title = "AnB · Operation approval"
     isReleasedWhenClosed = false
     hidesOnDeactivate = false
     delegate = self
@@ -330,7 +324,7 @@ public func reviewWindow(
       guard let c = try? JSONDecoder().decode(Review.self, from: Data(String(cString: json).utf8)),
         c.safe
       else { return -1 }
-      let copy = Copy(item: c, zh: prefersChinese)
+      let copy = Copy(item: c)
       let prompt = copy.reason.utf8CString
       guard prompt.count <= Int(size) else { return -1 }
       guard c.expiration > Date() else { return -2 }

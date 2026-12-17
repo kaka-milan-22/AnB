@@ -17,12 +17,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const signerVersion = "1.0.0"
+const signerVersion = "1.0.1"
 
 var (
-	errProfile  = errors.New("invalid profile")
-	errKeychain = errors.New("device unavailable")
-	errDelivery = errors.New("delivery failed")
+	errNoProfile = errors.New("profile not found")
+	errProfile   = errors.New("invalid profile")
+	errKeychain  = errors.New("device unavailable")
+	errDelivery  = errors.New("delivery failed")
 )
 
 func init() { runtime.LockOSThread() }
@@ -114,18 +115,16 @@ func errorCode(e error) string {
 		err  error
 		code string
 	}{
-		{ipc.Invalid, "invalid"}, {ipc.Upgrade, "upgrade"}, {errTerminal, "terminal"}, {errProfile, "profile"}, {errKeychain, "keychain"}, {errDelivery, "delivery"},
+		{ipc.Invalid, "invalid"}, {ipc.Upgrade, "upgrade"}, {errTerminal, "terminal"}, {errNoProfile, "profile-missing"}, {errProfile, "profile"}, {errKeychain, "keychain"}, {errDelivery, "delivery"},
 		{access.ErrUnknown, "unknown"}, {access.ErrKeyNotFound, "missing"}, {access.ErrKeyExists, "exists"}, {access.ErrExecutor, "executor"},
-		{access.ErrRateLimited, "rate"}, {access.ErrPolicy, "policy"}, {access.ErrExpired, "expired"}, {access.ErrUnavailable, "unavailable"}, {access.ErrVault, "vault"},
-		{hardware.ErrCancelled, "cancel"}, {hardware.ErrTouchCancelled, "touch-cancel"}, {hardware.ErrTouchFailed, "touch"},
+		{access.ErrRateLimited, "rate"}, {access.ErrApprovalDenied, "approval-denied"}, {access.ErrPolicy, "policy"}, {access.ErrExpired, "expired"}, {access.ErrUnavailable, "unavailable"}, {access.ErrVault, "vault"}, {access.ErrLocked, "locked"},
+		{access.ErrExecutorRefused, "executor refused"}, {access.ErrExecutorUnavailable, "executor unavailable"},
+		{access.ErrCapacity, "capacity"}, {access.ErrInvalidOperation, "v4 required or invalid operation"},
+		{hardware.ErrCancelled, "cancel"}, {hardware.ErrTouchCancelled, "touch-cancel"}, {hardware.ErrTouchUnavailable, "touch-unavailable"}, {hardware.ErrTouchRejected, "touch-failed"}, {hardware.ErrTouchFailed, "touch"},
 	} {
 		if errors.Is(e, pair.err) {
 			return pair.code
 		}
-	}
-	switch e.Error() {
-	case "executor refused", "executor unavailable", "capacity", "v4 required or invalid operation":
-		return e.Error()
 	}
 	return "refused"
 }

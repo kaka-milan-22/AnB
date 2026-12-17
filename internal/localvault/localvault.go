@@ -92,19 +92,26 @@ func (s *Store) VaultExists() bool {
 
 // Load reads vault.json, or returns an empty vault if none exists.
 func (s *Store) Load() (*Vault, error) {
-	b, err := os.ReadFile(s.VaultPath())
+	v, err := s.LoadExisting()
 	if os.IsNotExist(err) {
 		return &Vault{Version: Version, Secrets: map[string]SecretEntry{}}, nil
 	}
+	if err == nil && v.Secrets == nil {
+		v.Secrets = map[string]SecretEntry{}
+	}
+	return v, err
+}
+
+// LoadExisting reads one snapshot without synthesizing a missing vault or map.
+// A lookup can only establish absence in an existing, readable vault.
+func (s *Store) LoadExisting() (*Vault, error) {
+	b, err := os.ReadFile(s.VaultPath())
 	if err != nil {
 		return nil, err
 	}
 	var v Vault
 	if err := json.Unmarshal(b, &v); err != nil {
 		return nil, err
-	}
-	if v.Secrets == nil {
-		v.Secrets = map[string]SecretEntry{}
 	}
 	v.revision = sha256.Sum256(b)
 	return &v, nil

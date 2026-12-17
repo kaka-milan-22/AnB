@@ -168,10 +168,10 @@ func run() error {
 	}
 	fmt.Println("isolated docker address", addr)
 	_, err = access.Call(addr, client, access.Request{Version: access.Version, Op: "has", Key: target}, nil)
-	if err == nil || !strings.Contains(err.Error(), "无法确认密钥是否存在") || !strings.Contains(err.Error(), "operation refused") {
-		return fmt.Errorf("ambiguous has: %v", err)
+	if !errors.Is(err, access.ErrKeyNotFound) {
+		return fmt.Errorf("missing key: %v", err)
 	}
-	fmt.Println("PASS rc.1 ambiguous has")
+	fmt.Println("PASS missing key")
 	result, err := access.Call(addr, client, access.Request{Version: access.Version, Op: "create", Key: target, Value: "test-only"}, nil)
 	if err != nil {
 		return err
