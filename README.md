@@ -2,11 +2,11 @@
 
 Alice 是唯一受支持的客户端，Bob 是唯一授权中心。每个环境注册一个 Identity。同一 UID 下的用户、脚本和 AI 工具使用相同的命令和权限。当前源码使用 **wire / Policy 401**，首次从单体 Alice 迁移需重新 enrollment，之后兼容的 CLI 可独立升级。
 
-## v5.0.5
+## v5.1.0
 
-[下载与校验](https://github.com/kaka-milan-22/AnB/releases/tag/v5.0.5) · [版本记录](CHANGELOG.md) · [升级与回滚](https://github.com/kaka-milan-22/AnB/blob/v5.0.5/docs/upgrade.md) · [裸机恢复](docs/disaster-recovery.md)
+[下载与校验](https://github.com/kaka-milan-22/AnB/releases/tag/v5.1.0) · [版本记录](CHANGELOG.md) · [升级与回滚](docs/upgrade.md) · [裸机恢复](docs/disaster-recovery.md)
 
-**v5.1 开发版** 在 Apple Silicon Mac 上新增 [Device Password](docs/cryptokit.md)。无 Touch ID 的 Mac mini 可在新设备 enrollment 时指定 `--approval-mode device-password`，通过 macOS 系统窗口输入登录密码。默认仍为 Touch ID。需要新版 Alice 和 signer 1.1.0，已发布的 v5.0.5 不含此功能。正式使用前须完成 [Mac mini 实机验收](docs/acceptance.md)。Windows 和 Linux 仅预留 [Provider 接口](docs/roadmap.md)。
+**v5.1.0** 在 Apple Silicon Mac 上新增 [Device Password](docs/cryptokit.md)。无 Touch ID 的 Mac mini 可在新设备 enrollment 时指定 `--approval-mode device-password`，通过 macOS 系统窗口输入登录密码。默认仍为 Touch ID。需要新版 Alice 和 signer 1.1.0。未在无 Touch ID 的 Mac mini 上实测，正式使用前请完成 [Mac mini 实机验收](docs/acceptance.md)。Windows 和 Linux 仅预留 [Provider 接口](docs/roadmap.md)。
 
 Key 保留原名并严格区分大小写。`OPENAI_API_KEY`、`openai_api_key` 和 `OPENAI-API-KEY` 可以同时存在。支持 `KEY` 和 `NAMESPACE.KEY`，每段允许 ASCII 大小写字母、数字、下划线和内部连字符，完整名称最多 128 字节。旧 Key 原样保留，无需迁移 Vault。
 
@@ -28,13 +28,15 @@ macOS arm64 提供硬件客户端。Bob 支持 Linux arm64 和 amd64。Wire 401 
 
 **首次安装**　先独立核对 SHA256SUMS 的摘要和对应平台归档，再解压到 Administrator 保护的目录。按顺序准备 [Docker Bob](docs/docker.md)、[Policy](docs/configuration.md)、[signer 与 CLI](docs/signer.md) 和 [Enrollment](docs/cryptokit.md)。macOS 包采用 ad-hoc 签名，未经 notarization。核对包内 `alice-signer.sha256` 与独立记录的 signer 摘要。
 
+**从 v5.0.5 升级**　使用 Device Password 需要更换 signer 并重新 enrollment。先验证完整备份和隔离恢复，再按[升级与回滚](docs/upgrade.md)核对新公钥、签发证书和轮换 Policy。只更新 CLI 即可使用新的 list 默认范围。
+
 **从 v5.0.3 升级**　Alice、signer 和 Bob 都会检查 Key。旧 signer 1.0.1 不支持新名称。请按[升级与回滚手册](https://github.com/kaka-milan-22/AnB/blob/v5.0.5/docs/upgrade.md)安排 Administrator 重新 enrollment，确认三者都升级后再写入新名称。macOS arm64 Release 同时是恢复工具包。独立保管包的 SHA-256、age identity、Bob 和 CA 口令、Google 账户恢复方式。
 
 **更早版本**　signer 1.0.0 会丢弃部分错误分类。更换 signer 前先核对[兼容性](docs/cli-messages.md)和[迁移流程](docs/signer.md)。
 
 ## CLI
 
-当前 `main` 中，`alice list` 和 `alice list --json` 只列出 `default` Namespace。已发布的 v5.0.5 安装包默认列出全部 Namespace。需要跨版本保留全量结果的脚本请显式加 `-a`。
+从 v5.1.0 开始，`alice list` 和 `alice list --json` 只列出 `default` Namespace。已发布的 v5.0.5 安装包默认列出全部 Namespace。需要跨版本保留全量结果的脚本请显式加 `-a`。
 
 ```sh
 alice status

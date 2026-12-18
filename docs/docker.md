@@ -1,10 +1,10 @@
 # Bob on Docker
 
-Use a trusted Linux daemon or an isolated Docker host. Access to the socket gives effective control over Bob. Remote clients need an authenticated tunnel or a protected network, plus a certificate SAN matching the configured server name. Touch ID stays on the operator's Mac.
+Use a trusted Linux daemon or an isolated Docker host. Access to the socket gives effective control over Bob. Remote clients need an authenticated tunnel or a protected network, plus a certificate SAN matching the configured server name. Touch ID and Device Password approvals stay on the operator's Mac.
 
 ## Verify the image
 
-Use the index digest in the [release notes](https://github.com/kaka-milan-22/AnB/releases/tag/v5.0.5) after independent verification. Authenticate to GHCR separately if required by package visibility. Work from a verified, administrator-owned release directory.
+Use the index digest in the [release notes](https://github.com/kaka-milan-22/AnB/releases/tag/v5.1.0) after independent verification. Authenticate to GHCR separately if required by package visibility. Work from a verified, administrator-owned release directory.
 
 ```sh
 export ANB_IMAGE="ghcr.io/kaka-milan-22/anb-bob@${INDEX_DIGEST:?include sha256 prefix}"

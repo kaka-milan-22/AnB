@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## v5.1.0 — Device Password for Apple Silicon Macs
 
-The v5.1 development build adds [Device Password enrollment](docs/cryptokit.md) for Apple Silicon Macs without Touch ID. Use `alice identity enroll --approval-mode device-password` with the normal enrollment arguments. Touch ID remains the default. Both modes require a fresh approval for each sensitive operation. `alice doctor` reports the registered mode and local capability. macOS handles password entry.
+AnB v5.1.0 adds [Device Password enrollment](docs/cryptokit.md) for Apple Silicon Macs without Touch ID. Use `alice identity enroll --approval-mode device-password` with the normal enrollment arguments. Touch ID remains the default. Both modes require a fresh approval for each sensitive operation. `alice doctor` reports the registered mode and local capability. macOS handles password entry.
 
 The new signer 1.1.0 needs administrator enrollment, independent key verification and credential rotation when replacing the previous ad-hoc signer. Wire 401, IPC 1, Bob authorization and Vault formats remain compatible. Recovery accepts older profiles and supports an explicit mode for a new Mac. Windows and Linux have no active approval provider. Mac mini hardware acceptance is pending.
 

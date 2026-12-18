@@ -1,6 +1,6 @@
 # Upgrade from v5.0.5 to v5.1.0
 
-Development guide for a future signed package. The [v5.0.5 upgrade guide](https://github.com/kaka-milan-22/AnB/blob/v5.0.5/docs/upgrade.md) still applies to the published release. Complete [hardware acceptance](acceptance.md) before production use.
+Device Password is awaiting hands-on verification on a Mac mini without Touch ID. Complete [hardware acceptance](acceptance.md) before production use. For an older deployment, see the [v5.0.3 to v5.0.5 guide](https://github.com/kaka-milan-22/AnB/blob/v5.0.5/docs/upgrade.md).
 
 This procedure covers the standard Apple Silicon OrbStack deployment with one operator, Policy revision 4 or higher and the official v5.0.5 arm64 Bob. Device Password requires Alice and signer 1.1.0. Bob v5.0.5 already verifies the same Wire 401 proof. The full package upgrade below also replaces the Bob image. Existing Vault names and ciphertext need no migration. Keep application writes paused until the upgrade has been verified.
 

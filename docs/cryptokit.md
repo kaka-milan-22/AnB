@@ -8,7 +8,7 @@ Profile 的 provider 必须是 cryptokit-local-acl。signer 在 file-based Keych
 
 ## 选择审批方式
 
-v5.1 开发版要求 Apple Silicon、Secure Enclave 和本机交互式 macOS 会话。执行 `alice identity enroll --help` 查看参数。默认的 `touch-id` 继续使用 `biometryCurrentSet`。无 Touch ID 的 Mac mini 使用新版 CLI 和 signer 1.1.0，在新 Profile 上执行以下测试环境示例。
+v5.1.0 要求 Apple Silicon、Secure Enclave 和本机交互式 macOS 会话。执行 `alice identity enroll --help` 查看参数。默认的 `touch-id` 继续使用 `biometryCurrentSet`。无 Touch ID 的 Mac mini 使用新版 CLI 和 signer 1.1.0，在新 Profile 上执行以下测试环境示例。
 
 ```sh
 alice --profile mini identity enroll --name operator --bob 127.0.0.1:9443 \

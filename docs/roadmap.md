@@ -2,7 +2,7 @@
 
 ## v5.1 · 跨平台统一审批
 
-**第一阶段仅实现 Apple Silicon Mac。** `main` 已加入 [Device Password enrollment](cryptokit.md)、Profile 绑定、逐次审批、诊断和换机恢复。尚未发布，待在无 Touch ID 的 Mac mini 上完成[实机验收](acceptance.md)。Windows 和 Linux 暂时只保留 `hardware.Provider` 接口，缺少原生实现时拒绝 enrollment 和签名。
+**第一阶段仅实现 Apple Silicon Mac。** v5.1.0 已加入 [Device Password enrollment](cryptokit.md)、Profile 绑定、逐次审批、诊断和换机恢复。仍需在无 Touch ID 的 Mac mini 上完成[实机验收](acceptance.md)。Windows 和 Linux 暂时只保留 `hardware.Provider` 接口，缺少原生实现时拒绝 enrollment 和签名。
 
 ### 用户体验
 
