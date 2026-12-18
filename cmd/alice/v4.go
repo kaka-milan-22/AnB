@@ -21,6 +21,8 @@ import (
 
 const help4 = `alice [--profile NAME] COMMAND       AnB v5 (wire 401)
 Select an environment with --profile (default prod).
+Keys are case-sensitive: KEY or NAMESPACE.KEY (e.g. OPENAI_API_KEY, dev.Api-Key).
+Use ASCII letters, digits, underscores and internal hyphens. Maximum 128 bytes.
   identity enroll --name NAME --bob HOST:PORT --ca FILE [--label LABEL]
   identity current | identity inspect | approval status | doctor [--installation]
   doctor | status | list [--json] | has KEY | get KEY | audit | policy check | gen

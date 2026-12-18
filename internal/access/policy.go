@@ -57,11 +57,13 @@ var (
 	denied  = errors.New("denied")
 	fpRE    = regexp.MustCompile("^[0-9a-f]{64}$")
 	repoRE  = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
+	// Profile paths, identities and executor IDs keep their original grammar.
+	nameRE = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`)
 )
 
 func Digest(data []byte) string { h := sha256.Sum256(data); return hex.EncodeToString(h[:]) }
-func Name(s string) bool        { return len(s) <= 64 && keyname.ValidNamespace(s) }
-func validKey(k string) bool    { return len(k) <= 128 && keyname.Valid(k) && keyname.Canonical(k) == k }
+func Name(s string) bool        { return len(s) <= 64 && nameRE.MatchString(s) }
+func validKey(k string) bool    { return keyname.ValidStored(k) }
 func Public(s string) (*ecdsa.PublicKey, error) {
 	b, e := hex.DecodeString(s)
 	if e != nil {
@@ -155,7 +157,8 @@ func (p *Policy) allows(id Identity, r Request) bool {
 	}
 	if r.Op == "create" {
 		ns, _ := keyname.Split(r.Key)
-		switch ns {
+		// Reserve case variants too, without changing the key or executor lookup.
+		switch strings.ToLower(ns) {
 		case "system", "sys", "admin", "anb", "executor", "internal", "policy", "root":
 			return false
 		}

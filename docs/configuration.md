@@ -31,4 +31,8 @@ identities 的唯一名称必须等于证书 CN。role 固定为 operator。TLS 
 
 ## 业务规则
 
-普通 namespace 无需配置。名称由一或两个小写 ASCII 字母、数字和内部连字符组成的分量构成，以一个点分隔，整名最多 128 字节。禁止 create 使用显式 default 前缀、路径、大小写别名及 Unicode。保留 system、sys、admin、anb、executor、internal、policy、root namespace 和所有 Executor 引用。单值最多 65536 字节。create 在已有 4096 项或插入后密文总字节超过 32 MiB 时拒绝。import 单次最多 128 项，碰撞时整个请求失败。请求帧小于 1 MiB。全库扫描审批最多 256 个 Key，Challenge 最大 32 KiB，超限拒绝。
+Key 使用 `KEY` 或 `NAMESPACE.KEY`，整名最多 128 字节。每段非空，支持 ASCII 大小写字母、数字、下划线和内部连字符。普通 namespace 无需配置。两段均严格区分大小写，`Dev_App.Token_1`、`dev_app.Token_1` 和 `Dev_App.token_1` 可共存。JSON import、占位符、审批和备份保留原名。Executor 的 `key` 必须精确匹配。Profile、Identity 和 Executor ID 仍使用原有小写规则。
+
+旧的 `default.Key` 查询别名仍指向 `Key`。写入时直接使用 `Key`，显式 `default.` 前缀、路径、空白及非 ASCII 字符会被拒绝。create 继续保护 system、sys、admin、anb、executor、internal、policy、root namespace 的所有大小写写法以及 Executor 引用的精确 Key。
+
+单值最多 65536 字节。create 在已有 4096 项或插入后密文总字节超过 32 MiB 时拒绝。import 单次最多 128 项，同名碰撞时整个请求失败。请求帧小于 1 MiB。全库扫描审批最多 256 个 Key，Challenge 最大 32 KiB，超限拒绝。

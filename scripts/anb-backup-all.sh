@@ -31,11 +31,12 @@ fi
 secure_file "$B/cli.sha256"
 secure_file "$B/alice-signer.sha256"
 cli=$(cat "$B/cli.sha256")
-[[ $(cat "$B/alice-signer.sha256") == 02f8320f29cfecdc0395933bf9e9de52d5fa9c357ba623b9abfb963a810d96f3 ]]
+[[ $(cat "$B/alice-signer.sha256") == @SIGNER@ ]]
 [[ $cli =~ ^[0-9a-f]{64}$ ]]
-[[ $I == @IMAGE@ || $I == sha256:9e4aa3f10e9738064e2492f4f50a806fcd512b68836d5ea83a19b68f93c834f6 || $I == sha256:344f9afa22903f6d8ca1547f51655ec3e3c664cb07c4e018c2b103f296843b3b ]]
+[[ $I == @IMAGE@ || $I == sha256:7f59b29ea96d51e2cacfa52971189c72a72a333d854b2d554ed7a7a5c543ce3b ||
+   $I == sha256:9e4aa3f10e9738064e2492f4f50a806fcd512b68836d5ea83a19b68f93c834f6 || $I == sha256:344f9afa22903f6d8ca1547f51655ec3e3c664cb07c4e018c2b103f296843b3b ]]
 pin "$cli" "$B/bin/alice-$cli"
-pin 02f8320f29cfecdc0395933bf9e9de52d5fa9c357ba623b9abfb963a810d96f3 "$B/bin/alice-signer"
+pin @SIGNER@ "$B/bin/alice-signer"
 codesign --verify --strict "$B/bin/alice-signer"
 [[ $(docker inspect -f '{{.Id}} {{.Image}} {{.State.Status}}' anb-bob-prod) == "$C $I running" ]]
 

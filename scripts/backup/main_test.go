@@ -63,9 +63,13 @@ func withOperator(t *testing.T) (map[string]snapshot, *ecdsa.PrivateKey) {
 	ks := keystore.New(nil)
 	ks.Hold(k, 0)
 	defer ks.Zeroize()
-	value, e := ks.Encrypt("dev.test", []byte("synthetic"))
-	must(t, e)
-	v, e := json.Marshal(localvault.Vault{Version: 1, Secrets: map[string]localvault.SecretEntry{"dev.test": {KeyEpoch: 1, Value: value}}})
+	entries := make(map[string]localvault.SecretEntry)
+	for _, name := range []string{"dev.test", "OPENAI_API_KEY", "openai_api_key", "Dev_Team.Api-Key_2"} {
+		value, err := ks.Encrypt(name, []byte("synthetic-"+name))
+		must(t, err)
+		entries[name] = localvault.SecretEntry{KeyEpoch: 1, Value: value}
+	}
+	v, e := json.Marshal(localvault.Vault{Version: 1, Secrets: entries})
 	must(t, e)
 	p := []byte(`{"version":401,"revision":7,"default":"deny","identities":{},"executors":{},"revoked":[]}`)
 	return map[string]snapshot{
@@ -257,14 +261,21 @@ func TestCLI(t *testing.T) {
 				verify(cid)
 			}
 			total := 0
+			var initial localvault.Vault
+			must(t, access.Decode(s["vault.json"], &initial))
+			originalCount := len(initial.Secrets)
 			checkVault := func(data []byte, exact int) {
-				var before, after localvault.Vault
-				must(t, access.Decode(s["vault.json"], &before))
+				var after localvault.Vault
 				must(t, access.Decode(data, &after))
-				if len(after.Secrets) < 2 || after.Secrets["dev.test"].Value != before.Secrets["dev.test"].Value || (exact > 0 && len(after.Secrets) != exact) {
+				if len(after.Secrets) <= originalCount || (exact > 0 && len(after.Secrets) != exact) {
 					t.Fatal("inconsistent snapshot")
 				}
-				for i := 0; i < len(after.Secrets)-1; i++ {
+				for k, entry := range initial.Secrets {
+					if after.Secrets[k].Value != entry.Value {
+						t.Fatal("changed entry", k)
+					}
+				}
+				for i := 0; i < len(after.Secrets)-originalCount; i++ {
 					if after.Secrets[fmt.Sprintf("dev.test-%d", i)].Value == "" {
 						t.Fatal("missing write")
 					}
@@ -316,7 +327,7 @@ func TestCLI(t *testing.T) {
 				out, err := access.Call(addr, cfg, access.Request{Version: access.Version, Op: "list"}, nil)
 				must(t, err)
 				total = len(out.Entries)
-				if total < 3 {
+				if total < originalCount+2 {
 					t.Fatal("no concurrent writes")
 				}
 				t.Logf("source has %d entries after concurrent writes", len(out.Entries))
@@ -345,10 +356,14 @@ func TestCLI(t *testing.T) {
 					dst := command(true, d, "port", id, "8443/tcp")
 					restored, err := access.Call(dst, cfg, access.Request{Version: access.Version, Op: "list"}, nil)
 					must(t, err)
-					if len(restored.Entries) < 2 || len(restored.Entries) > len(out.Entries) {
+					if len(restored.Entries) <= originalCount || len(restored.Entries) > len(out.Entries) {
 						t.Fatal("invalid snapshot size")
 					}
-					for i := 0; i < len(restored.Entries)-1; i++ {
+					for k := range initial.Secrets {
+						_, err := access.Call(dst, cfg, access.Request{Version: access.Version, Op: "has", Key: k}, nil)
+						must(t, err)
+					}
+					for i := 0; i < len(restored.Entries)-originalCount; i++ {
 						if _, err := access.Call(dst, cfg, access.Request{Version: access.Version, Op: "has", Key: fmt.Sprintf("dev.test-%d", i)}, nil); err != nil {
 							t.Fatal("snapshot gap", i, err)
 						}

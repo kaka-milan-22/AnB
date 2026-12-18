@@ -94,8 +94,16 @@ func CheckCompatibility() error {
 	if e != nil {
 		return Lost
 	}
-	fields := strings.Fields(string(b))
+	return checkVersion(string(b))
+}
+
+func checkVersion(version string) error {
+	fields := strings.Fields(version)
 	if len(fields) != 6 || fields[0] != "alice-signer" || fields[2] != "IPC" || fields[3] != strconv.Itoa(Version) || fields[4] != "wire" || fields[5] != "401" {
+		return Upgrade
+	}
+	// These IPC 1 signers reject extended keys before contacting Bob.
+	if fields[1] == "1.0.0" || fields[1] == "1.0.1" {
 		return Upgrade
 	}
 	return nil

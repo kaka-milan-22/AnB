@@ -102,7 +102,7 @@ func validate(kind string, s snapshot) error {
 		}
 		for name, item := range v.Secrets {
 			epoch, _, err := crypto.ParseVersion(item.Value)
-			if err != nil || !keyname.Valid(name) || keyname.Canonical(name) != name || env.FindKey(epoch) == nil || (item.KeyEpoch != 0 && item.KeyEpoch != epoch) {
+			if err != nil || !keyname.ValidStored(name) || env.FindKey(epoch) == nil || (item.KeyEpoch != 0 && item.KeyEpoch != epoch) {
 				return errors.New("invalid vault entry or missing epoch")
 			}
 		}

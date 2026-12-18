@@ -2,7 +2,9 @@
 
 ## 完整备份到 Google Drive
 
-在核验过的 v5.0.3 Darwin Release 目录执行。此模式面向 OrbStack 的 anb-bob-prod、root 保护的 deployment、官方 signer 1.0.1、Policy revision 至少 4，以及受信的 v5.0.1、v5.0.2 或 v5.0.3 arm64 Bob。备份期间暂停证书和 Policy 变更。
+在核验过的 v5.0.5 Darwin Release 目录执行。此模式面向 OrbStack 的 anb-bob-prod、root 保护的 deployment、随包签名的 signer 1.0.2、Policy revision 至少 4，以及受信的 v5.0.1、v5.0.2、v5.0.3 或 v5.0.5 arm64 Bob。备份期间暂停证书和 Policy 变更。仍在用 signer 1.0.1 时，先用原版本的工具完成升级前备份。
+
+v5.0.5 codec 按原始字节保存 Key，大小写不同的名称分别保留。Vault 或 Policy 已含大写字母或下划线的 Key 时，请使用 v5.0.5 或支持相同规则的更新版本恢复。
 
 ```sh
 export ANB_BACKUP_REMOTE='gdrive:Backups'

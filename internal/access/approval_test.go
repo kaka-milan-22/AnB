@@ -125,6 +125,9 @@ func TestTamperRestartExpiry(t *testing.T) {
 	h := setup(t)
 	for _, change := range []func(*transaction){
 		func(tx *transaction) { tx.request.Key = "dev.hidden" },
+		func(tx *transaction) { tx.request.Key = "dev.GH-token" },
+		func(tx *transaction) { tx.challenge.Keys[0] = "dev.GH-token" },
+		func(tx *transaction) { tx.challenge.Namespaces[0] = "Dev" },
 		func(tx *transaction) { tx.challenge.Target = "another target" },
 		func(tx *transaction) { tx.channel = randomID() },
 		func(tx *transaction) { tx.peer = h.agent.Certificates[0].Leaf },

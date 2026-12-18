@@ -17,18 +17,20 @@ R=$(cd -P "$(dirname "$0")/.." && pwd)
 A=$B/bin/alice
 image=@IMAGE@
 cli=@ALICE@
-[[ $R == "$B/AnB-v5.0.3-darwin-arm64" && $cli =~ ^[a-f0-9]{64}$ && $image =~ ^sha256:[a-f0-9]{64}$ ]] || fail 'use installed release'
+[[ $R == "$B/AnB-v5.0.5-darwin-arm64" && $cli =~ ^[a-f0-9]{64}$ && $image =~ ^sha256:[a-f0-9]{64}$ ]] || fail 'use installed release'
 source "$B/scripts/deployment.sh"
 for f in "$R" "$R/scripts" "$R/scripts/upgrade.sh" "$B/scripts" "$B/scripts/install.sh" "$B/cli.sha256"; do secure_file "$f"; done
 pin(){ printf '%s  %s\n' "$1" "$2" | shasum -a 256 -c - --quiet; }
 pin "$cli" "$R/alice"
-pin 02f8320f29cfecdc0395933bf9e9de52d5fa9c357ba623b9abfb963a810d96f3 "$B/bin/alice-signer"
+secure_file "$B/alice-signer.sha256"
+[[ $(cat "$B/alice-signer.sha256") == @SIGNER@ ]] || fail 'signer 1.0.2 requires administrator enrollment first. See docs/upgrade.md'
+pin @SIGNER@ "$B/bin/alice-signer"
 cmp "$R/alice-signer" "$B/bin/alice-signer"
 cmp "$R/scripts/install.sh" "$B/scripts/install.sh"
-state=$B/rollback-503
+state=$B/rollback-505
 prod=anb-bob-prod
-previous=anb-bob-prod-previous-502
-stage=anb-bob-stage-503
+previous=anb-bob-prod-previous-503
+stage=anb-bob-stage-505
 container_name(){ docker inspect --type container -f '{{.Name}}' "$1"; }
 writers(){ docker ps --no-trunc -q --filter "volume=$volume"; }
 publish(){
@@ -67,8 +69,9 @@ if [[ $mode == --rollback ]]; then
   [[ $fp == "$FP" && $rev == "$REV" && ( $C == "$new" || $C == "$old" ) ]] || fail 'deployment changed'
   [[ $(docker inspect -f '{{.Image}} {{range .Mounts}}{{.Name}}{{end}}' "$old") == "$oldImage $volume" ]]
   [[ $(docker inspect -f '{{.Image}} {{range .Mounts}}{{.Name}}{{end}}' "$new") == "$image $volume" ]]
+  # Old Bob cannot open a Vault or Policy containing extended key names.
+  [[ $(docker inspect -f '{{.State.Status}}' "$new") == created ]] || fail 'v5.0.5 has already run. Review Vault and Policy compatibility offline before rollback.'
   sudo -v
-  if [[ $(writers) == "$new" ]]; then docker stop -t 60 "$new"; fi
   [[ -z $(writers) || $(writers) == "$old" ]] || fail 'unexpected writer'
   if [[ $(container_name "$new") == /$prod ]]; then docker rename "$new" "$stage"; fi
   if [[ $(container_name "$old") == /$previous ]]; then docker rename "$old" "$prod"; fi
@@ -78,7 +81,7 @@ if [[ $mode == --rollback ]]; then
   start "$old"
   exit
 fi
-[[ $I == sha256:9e4aa3f10e9738064e2492f4f50a806fcd512b68836d5ea83a19b68f93c834f6 ]] || fail 'expected official v5.0.2 arm64 image'
+[[ $I == sha256:7f59b29ea96d51e2cacfa52971189c72a72a333d854b2d554ed7a7a5c543ce3b ]] || fail 'expected official v5.0.3 arm64 image'
 [[ ! -e $state && ! -L $state ]] || fail 'previous transition exists, inspect rollback records'
 "$R/scripts/anb-start.command" --check
 "$R/scripts/vault.sh" backup-all --check
@@ -104,7 +107,7 @@ file=$(mktemp)
 printf '%s %s %s %s %s %s %s\n' "$C" "$I" "$oldCli" "$new" "$volume" "$FP" "$REV" > "$file"
 publish "$file" "$state/ids"
 unlink "$file"
-trap 'echo "Interrupted. Inspect container status and use scripts/rollback.sh if needed." >&2' EXIT
+trap 'echo "Interrupted. Inspect container status and see docs/upgrade.md before rollback." >&2' EXIT
 sudo "$B/scripts/install.sh" cli "$R/alice" "$cli"
 "$R/scripts/anb-start.command" --check
 [[ $(writers) == "$C" ]]

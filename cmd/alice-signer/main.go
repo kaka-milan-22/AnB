@@ -17,7 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const signerVersion = "1.0.1"
+const signerVersion = "1.0.2"
 
 var (
 	errNoProfile = errors.New("profile not found")

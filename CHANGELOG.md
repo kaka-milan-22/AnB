@@ -1,5 +1,11 @@
 # Changelog
 
+## v5.0.5 — Case-sensitive Vault keys
+
+Alice, alice-signer, Bob and the backup codec preserve ASCII case, digits, underscores and internal hyphens in both parts of a key. `OPENAI_API_KEY`, `openai_api_key` and `OPENAI-API-KEY` are independent entries. Existing names and ciphertext remain unchanged. Profile, Identity and Executor IDs retain their previous rules.
+
+Use the [v5.0.3 upgrade guide](docs/upgrade.md) to enroll signer 1.0.2 and upgrade both Alice and Bob before using extended names. Older versions reject these names when opening a Vault or Policy. Wire 401, IPC 1 and the Vault format are unchanged.
+
 ## v5.0.3 — Maintenance and cold recovery
 
 The recovery tool accepts missing or null revocation lists and preserves valid history. It verifies the archived image even when Docker has a cached copy. CI exercises a cold restore, offline rotation and isolated startup. Full backups capture the latest stopped predecessor log and can read earlier archive layouts.

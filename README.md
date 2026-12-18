@@ -2,14 +2,14 @@
 
 Alice 是唯一受支持的客户端，Bob 是唯一授权中心。每个环境注册一个 Identity。同一 UID 下的用户、脚本和 AI 工具使用相同的命令和权限。当前源码使用 **wire / Policy 401**，首次从单体 Alice 迁移需重新 enrollment，之后兼容的 CLI 可独立升级。
 
-## v5.0.3
+## v5.0.5
 
-[下载与校验](https://github.com/kaka-milan-22/AnB/releases/tag/v5.0.3) · [版本记录](CHANGELOG.md) · [升级与回滚](docs/upgrade.md) · [裸机恢复](docs/disaster-recovery.md)
+[下载与校验](https://github.com/kaka-milan-22/AnB/releases/tag/v5.0.5) · [版本记录](CHANGELOG.md) · [升级与回滚](docs/upgrade.md) · [裸机恢复](docs/disaster-recovery.md)
 
-本次重发的 commit 为 `4983c19f67fa`。升级时使用同一批发布的归档、SHA256SUMS 和镜像摘要。已部署早期 `ed34a9183f7e` 构建的用户请先查看 Release 说明。
+Key 保留原名并严格区分大小写。`OPENAI_API_KEY`、`openai_api_key` 和 `OPENAI-API-KEY` 可以同时存在。支持 `KEY` 和 `NAMESPACE.KEY`，每段允许 ASCII 大小写字母、数字、下划线和内部连字符，完整名称最多 128 字节。旧 Key 原样保留，无需迁移 Vault。
 
 ```text
-Alice CLI → IPC v1 → alice-signer 1.0.1 → mTLS / Wire 401 → Bob
+Alice CLI → IPC v1 → alice-signer 1.0.2 → mTLS / Wire 401 → Bob
 ```
 
 | 操作 | 授权 |
@@ -24,9 +24,9 @@ macOS arm64 提供硬件客户端。Bob 支持 Linux arm64 和 amd64。Wire 401 
 
 ## 安装与升级
 
-**首次安装**　先独立核对 SHA256SUMS 的摘要和对应平台归档，再解压到 Administrator 保护的目录。按顺序准备 [Docker Bob](docs/docker.md)、[Policy](docs/configuration.md)、[signer 与 CLI](docs/signer.md) 和 [Enrollment](docs/cryptokit.md)。macOS 包采用 ad-hoc 签名，未经 notarization。官方 signer 1.0.1 的 SHA-256 为 `02f8320f29cfecdc0395933bf9e9de52d5fa9c357ba623b9abfb963a810d96f3`。
+**首次安装**　先独立核对 SHA256SUMS 的摘要和对应平台归档，再解压到 Administrator 保护的目录。按顺序准备 [Docker Bob](docs/docker.md)、[Policy](docs/configuration.md)、[signer 与 CLI](docs/signer.md) 和 [Enrollment](docs/cryptokit.md)。macOS 包采用 ad-hoc 签名，未经 notarization。核对包内 `alice-signer.sha256` 与独立记录的 signer 摘要。
 
-**从 v5.0.2 升级**　标准 OrbStack 部署按[升级与回滚手册](docs/upgrade.md)执行。保留已登记的官方 signer 1.0.1，无需重新 enrollment。macOS arm64 Release 同时是恢复工具包。独立保管包的 SHA-256、age identity、Bob 和 CA 口令、Google 账户恢复方式。
+**从 v5.0.3 升级**　Alice、signer 和 Bob 都会检查 Key。旧 signer 1.0.1 不支持新名称。请按[升级与回滚手册](docs/upgrade.md)安排 Administrator 重新 enrollment，确认三者都升级后再写入新名称。macOS arm64 Release 同时是恢复工具包。独立保管包的 SHA-256、age identity、Bob 和 CA 口令、Google 账户恢复方式。
 
 **更早版本**　signer 1.0.0 会丢弃部分错误分类。更换 signer 前先核对[兼容性](docs/cli-messages.md)和[迁移流程](docs/signer.md)。
 
@@ -40,6 +40,8 @@ alice list --json            # 需要结构化输出时显式指定
 alice has dev.example
 alice get dev.example
 alice set dev.example
+alice set OPENAI_API_KEY
+alice has OPENAI_API_KEY
 alice audit
 alice exec --operation github-api
 alice get --reveal dev.example

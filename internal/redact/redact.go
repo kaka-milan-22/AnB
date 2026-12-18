@@ -25,8 +25,7 @@ const (
 )
 
 var (
-	// Key group is lowercase alnum+hyphens, so this never matches the uppercase
-	// UNVAULTED placeholders — the two are disjoint.
+	// Colons in UNVAULTED:sha256:… keep those markers outside the key grammar.
 	placeholderRE = regexp.MustCompile(`<agent-vault:(` + keyname.Pattern + `)>`)
 	unvaultedRE   = regexp.MustCompile(`<agent-vault:UNVAULTED:sha256:([a-f0-9]{8,16})>`)
 

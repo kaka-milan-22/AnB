@@ -33,6 +33,7 @@ IMAGE = None
 TRUSTED = {
     "sha256:344f9afa22903f6d8ca1547f51655ec3e3c664cb07c4e018c2b103f296843b3b",
     "sha256:9e4aa3f10e9738064e2492f4f50a806fcd512b68836d5ea83a19b68f93c834f6",
+    "sha256:7f59b29ea96d51e2cacfa52971189c72a72a333d854b2d554ed7a7a5c543ce3b",
     "@IMAGE@",
 }
 MIB = 1024**2
@@ -79,7 +80,8 @@ def release():
     root = Path(__file__).resolve().parent.parent
     check(re.fullmatch(HEX, "@ALICE@"), "Use the verified Darwin release package")
     for name, pin in {
-        "alice": "@ALICE@", "bob": "@BOB@", "scripts/vault.sh": "@HELPER@",
+        "alice": "@ALICE@", "alice-signer": "@SIGNER@", "bob": "@BOB@",
+        "scripts/vault.sh": "@HELPER@",
         "scripts/codecs/darwin-arm64": "@DARWIN_CODEC@",
         "scripts/codecs/linux-arm64": "@LINUX_CODEC@",
     }.items():
@@ -412,7 +414,7 @@ def install(tools, tmp, ca):
         (
             "signer-init",
             tools / "alice-signer",
-            "02f8320f29cfecdc0395933bf9e9de52d5fa9c357ba623b9abfb963a810d96f3",
+            "@SIGNER@",
         ),
         (
             "cli",

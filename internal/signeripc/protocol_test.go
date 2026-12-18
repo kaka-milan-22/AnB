@@ -12,6 +12,17 @@ import (
 	"github.com/kaka-milan-22/AnB/v5/internal/access"
 )
 
+func TestKeyGrammarCompatibility(t *testing.T) {
+	if checkVersion("alice-signer 1.0.2 IPC 1 wire 401\n") != nil {
+		t.Fatal("compatible signer rejected")
+	}
+	for _, version := range []string{"1.0.0 IPC 1 wire 401", "1.0.1 IPC 1 wire 401", "1.0.2 IPC 2 wire 401", "1.0.2 IPC 1 wire 4"} {
+		if checkVersion("alice-signer "+version) != Upgrade {
+			t.Fatal(version)
+		}
+	}
+}
+
 func TestStrictProtocol(t *testing.T) {
 	const valid = `{"version":1,"operation":"status","profile":"test"}`
 	frame := func(body string) []byte {

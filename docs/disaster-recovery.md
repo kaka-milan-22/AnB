@@ -1,6 +1,6 @@
 # AnB 整机灾备手册
 
-适用 Apple Silicon Mac、AnB v5.0.3、alice-signer 1.0.1、Wire / Policy 401、IPC 1。目标是用原 Vault 和离线 CA 恢复服务，在新 Mac 上更换两把硬件 Key，并吊销旧设备的 operator。原电脑无需开机。
+适用 Apple Silicon Mac、AnB v5.0.5、alice-signer 1.0.2、Wire / Policy 401、IPC 1。目标是用原 Vault 和离线 CA 恢复服务，在新 Mac 上更换两把硬件 Key，并吊销旧设备的 operator。原电脑无需开机。
 
 ## 现在就做的准备
 
@@ -37,7 +37,7 @@ rclone config                         # 创建名为 gdrive 的 Google Drive rem
 在可信介质上核对工具包摘要。将下面的目录和摘要替换为本人独立保管的值。不要从待验证文件本身计算后当作可信值。
 
 ```bash
-KIT=/Volumes/Recovery/AnB-v5.0.3-darwin-arm64.tar.gz
+KIT=/Volumes/Recovery/AnB-v5.0.5-darwin-arm64.tar.gz
 KIT_SHA='替换为独立记录的恢复包SHA256'
 printf '%s  %s\n' "$KIT_SHA" "$KIT" | shasum -a 256 -c - &&
   mkdir -m 700 "$HOME/AnB-DR" &&
@@ -46,7 +46,7 @@ cd "$HOME/AnB-DR"
 ./scripts/anb-restore.command --help
 ```
 
-直接使用已核验的 macOS arm64 Release。脚本校验随包分发的 CLI、Bob 和 codec，备份中的旧程序不会执行。v5.0.1 和 v5.0.2 的完整备份可恢复，Bob 使用该快照对应的受信 Image。依赖仍需按上文准备。
+直接使用已核验的 macOS arm64 Release。脚本校验随包分发的 CLI、signer、Bob 和 codec，备份中的旧程序不会执行。支持恢复 v5.0.1、v5.0.2 和 v5.0.3 完整备份，Bob 使用快照对应的受信 Image。使用大写字母或下划线前，须先把旧 Bob 升至 v5.0.5。依赖仍需按上文准备。
 
 ## 2. 选择并验证快照
 
@@ -117,7 +117,7 @@ docker exec anb-bob-prod /bob version
 ./scripts/anb-start.command --check
 ```
 
-确认 Alice 为 v5.0.3、Bob 版本与受信快照一致、signer 为 1.0.1、IPC 1、Wire 401，operator 证书为新指纹，revision 已增加。不要把旧 Mac 的 pin 填回去。日常可将 `/Library/AnB/bin` 加到 PATH。若继续使用 Codex，先由本人独立复核新指纹和 revision，再同步原有 Skill 的 pin 和最低 revision，保留原有访问范围。
+确认 Alice 为 v5.0.5、Bob 版本与受信快照一致、signer 为 1.0.2、IPC 1、Wire 401，operator 证书为新指纹，revision 已增加。不要把旧 Mac 的 pin 填回去。日常可将 `/Library/AnB/bin` 加到 PATH。若继续使用 Codex，先由本人独立复核新指纹和 revision，再同步原有 Skill 的 pin 和最低 revision，保留原有访问范围。
 
 以下仅限本人在可信终端逐条执行，测试专用随机名称。新增和 Metadata 查询不触发 Touch ID，覆盖、显示和删除各需要一次独立认证。若新增失败，不得继续覆盖或删除。不要将明文贴到外部系统。
 

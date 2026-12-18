@@ -28,6 +28,24 @@ func TestRedactKnownValueAndRestore(t *testing.T) {
 	}
 }
 
+func TestCaseSensitivePlaceholders(t *testing.T) {
+	const marker = "<agent-vault:UNVAULTED:sha256:01234567>"
+	const original = "fixture-one fixture-two " + marker
+	s := Redact(original, map[string]string{"fixture-one": "API_KEY", "fixture-two": "api_key"})
+	if s != "<agent-vault:API_KEY> <agent-vault:api_key> "+marker ||
+		strings.Join(ExtractPlaceholders(s), ",") != "API_KEY,api_key" {
+		t.Fatal("placeholder spelling changed")
+	}
+	values := map[string]string{"API_KEY": "fixture-one", "api_key": "fixture-two"}
+	got := Restore(s, func(k string) (string, bool) {
+		v, ok := values[k]
+		return v, ok
+	})
+	if got.Content != original || len(got.Restored) != 2 || len(got.Missing) != 0 {
+		t.Fatal("incorrect placeholder restoration")
+	}
+}
+
 func TestRestoreMissingKeyLeavesPlaceholder(t *testing.T) {
 	r := Restore("x = <agent-vault:nope>\n", func(string) (string, bool) { return "", false })
 	if len(r.Missing) != 1 || r.Missing[0] != "nope" {
@@ -93,9 +111,11 @@ func TestIsValidPlaceholder(t *testing.T) {
 		// Whitespace inside the body breaks the strict grammar.
 		{"<agent-vault: foo>", false},
 		{"<agent-vault:foo >", false},
-		// Wrong charset in KEY.
-		{"<agent-vault:FOO>", false},
-		{"<agent-vault:foo_bar>", false},
+		{"<agent-vault:FOO>", true},
+		{"<agent-vault:foo_bar>", true},
+		{"<agent-vault:Dev_Team.OpenAI-KEY_2>", true},
+		{"<agent-vault:FOO/BAR>", false},
+		{"<agent-vault:foo..bar>", false},
 		// Substring of a valid placeholder — IsValidPlaceholder requires the
 		// entire string to be a placeholder, not just contain one.
 		{"prefix<agent-vault:foo>", false},

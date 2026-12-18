@@ -1,5 +1,9 @@
 # CLI diagnostics
 
+## v5.0.5 key names
+
+`alice doctor --installation` rejects signer 1.0.0 and 1.0.1 because both validate keys using the old grammar. Follow the [signer and Bob upgrade procedure](upgrade.md). Check spelling and capitalization when a lookup returns `key not found`. Alice never retries a different spelling.
+
 ## Compatibility with v5.0.0 and v5.0.1
 
 Bob performs each authorized lookup against one existing vault snapshot under the current service lock. A missing file, invalid JSON, incompatible version or absent secrets map cannot establish a missing key. Bob emits the existing Wire 401 error code only after identity, rate, policy and commit checks. The audit decision remains DENY. No pre-query, fallback client, additional approval or retry is involved.
@@ -19,7 +23,7 @@ Bob decides which details the authenticated operator may receive. The signer val
 
 A missing profile directory under a trusted profiles root is distinct from an invalid installation. A locked key store is reported for operations requiring unlocked keys. An invalid approval signature is distinct from a policy failure. Touch ID cancellation, explicit authentication failure and unavailable biometrics have separate messages. Unclassified failures retain safe fallback text. System dialogs follow macOS language settings.
 
-## Upgrade and rollback
+## Historical upgrade and rollback for v5.0.1
 
 Install the verified CLI first. Confirm installation with `alice doctor --installation`. The previous CLI digest can be selected using the administrator installer. An existing 1.0.0 signer continues to work with limited diagnostics.
 

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -24,9 +25,9 @@ func TestCLIMessageStreams(t *testing.T) {
 	for _, tc := range []struct{ args, err string }{
 		{"get", "invalid argument"},
 		{"get --reveal", "invalid argument"},
-		{"has Bad.Key", "invalid key: Bad.Key"},
+		{"has Bad..Key", "invalid key: Bad..Key"},
 		{"has dev.\x1b[31m", "invalid key"},
-		{"set --generate Bad.Key", "invalid key: Bad.Key"},
+		{"set --generate Bad/Key", "invalid key: Bad/Key"},
 		{"get dev.example --reveal", "interactive terminal required"},
 		{"get --reveal dev.example", "interactive terminal required"},
 		{"--help", ""},
@@ -49,6 +50,38 @@ func TestCLIMessageStreams(t *testing.T) {
 	}
 }
 
+func TestKeySpellingThroughSignerIPC(t *testing.T) {
+	t.Setenv("ANB_SYNTHETIC", "fixture")
+	for _, k := range []string{"OPENAI_API_KEY", "openai_api_key", "OPENAI-API-KEY", "Dev_Team.Api-Key_2"} {
+		for _, cmd := range []string{"set", "has", "get", "rm"} {
+			args := []string{k}
+			if cmd == "set" {
+				args = []string{"--from-env", "ANB_SYNTHETIC", k}
+			}
+			r, err := operation(cmd, args)
+			if err != nil {
+				t.Fatal(cmd, err)
+			}
+			got, err := signeripc.New("test", r).Business()
+			if err != nil || got.Key != k {
+				t.Fatal(cmd, k, err)
+			}
+		}
+	}
+	path := filepath.Join(t.TempDir(), "fixture.json")
+	if err := os.WriteFile(path, []byte(`{"API_Key":"one","api_key":"two"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := operation("import", []string{path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := signeripc.New("test", r).Business()
+	if err != nil || len(got.Values) != 2 || got.Values["API_Key"] != "one" || got.Values["api_key"] != "two" {
+		t.Fatal("import changed key spelling", err)
+	}
+}
+
 func TestListTerminalAndPipe(t *testing.T) {
 	m, s, err := pty.Open()
 	if err != nil {
@@ -56,7 +89,8 @@ func TestListTerminalAndPipe(t *testing.T) {
 	}
 	defer m.Close()
 	defer s.Close()
-	r := &signeripc.Result{Status: "ok", Entries: []access.Metadata{{Key: "dev.one"}, {Key: "dev.two"}}}
+	r := &signeripc.Result{Status: "ok", Entries: []access.Metadata{{Key: "Dev.API_Key"}, {Key: "dev.api_key"}}}
+	const want = "Dev.API_Key\ndev.api_key\n"
 	read := func(f *os.File) string {
 		t.Helper()
 		buf := make([]byte, 4096)
@@ -66,7 +100,7 @@ func TestListTerminalAndPipe(t *testing.T) {
 		}
 		return strings.ReplaceAll(string(buf[:n]), "\r", "")
 	}
-	if printPublic(s, r, true) != nil || read(m) != "dev.one\ndev.two\n" {
+	if printPublic(s, r, true) != nil || read(m) != want {
 		t.Fatal("expected one key per line")
 	}
 	if printPublic(s, r, false) != nil || !json.Valid([]byte(read(m))) {
@@ -78,7 +112,7 @@ func TestListTerminalAndPipe(t *testing.T) {
 	}
 	defer a.Close()
 	defer b.Close()
-	if printPublic(b, r, true) != nil || read(a) != "dev.one\ndev.two\n" {
+	if printPublic(b, r, true) != nil || read(a) != want {
 		t.Fatal("pipe must default to key names")
 	}
 	if printPublic(b, r, false) != nil || !json.Valid([]byte(read(a))) {

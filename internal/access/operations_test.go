@@ -24,10 +24,11 @@ func TestDailyAndInsertOnly(t *testing.T) {
 		return e
 	}
 	must(t, create(key))
+	must(t, create("Business.example"))
 	must(t, create("ordinary"))
 	before, e := os.ReadFile(h.s.vault.VaultPath())
 	must(t, e)
-	for _, k := range []string{key, "ordinary", "default.ordinary", "Business.example", "business.ｅxample", "business/../example", "business..example", "admin.key", "system.key", "anb.key", "executor.key", "policy.key", "root.key"} {
+	for _, k := range []string{key, "ordinary", "default.ordinary", "Business.example", "business.ｅxample", "business/../example", "business..example", "admin.key", "Admin.Key", "system.key", "anb.key", "executor.key", "policy.key", "root.key"} {
 		if create(k) == nil {
 			t.Fatal(k)
 		}
@@ -57,6 +58,73 @@ func TestDailyAndInsertOnly(t *testing.T) {
 	must(t, e)
 	if create("dev.gh-token") != ErrPolicy {
 		t.Fatal("executor name squatting")
+	}
+}
+
+func TestCaseSensitiveKeys(t *testing.T) {
+	h := setup(t)
+	approval := mockApproval{key: h.approval}
+	call := func(r Request) Response {
+		t.Helper()
+		r.Version = Version
+		out, err := Call(h.addr, h.operator, r, approval)
+		must(t, err)
+		return out
+	}
+	values := map[string]string{"OPENAI_API_KEY": "upper", "openai_api_key": "lower", "OPENAI-API-KEY": "hyphen"}
+	for k, v := range values {
+		call(Request{Op: "create", Key: k, Value: v})
+	}
+	imported := map[string]string{"Dev_App.Token_1": "mixed", "dev_app.Token_1": "other"}
+	call(Request{Op: "import", Values: imported})
+	for k, v := range imported {
+		values[k] = v
+	}
+	check := func() {
+		t.Helper()
+		must(t, CheckVault(h.s.vault, h.s.keys))
+		for k, want := range values {
+			meta := call(Request{Op: "metadata", Key: k})
+			if len(meta.Entries) != 1 || meta.Entries[0].Key != k {
+				t.Fatal("metadata spelling changed", k)
+			}
+			out := call(Request{Op: "reveal", Key: k, Target: TerminalTarget})
+			if string(out.RevealBytes) != want {
+				t.Fatal("wrong entry", k)
+			}
+		}
+	}
+	check()
+	call(Request{Op: "overwrite", Key: "OPENAI_API_KEY", Value: "changed"})
+	values["OPENAI_API_KEY"] = "changed"
+	check()
+	call(Request{Op: "delete", Key: "OPENAI_API_KEY"})
+	delete(values, "OPENAI_API_KEY")
+	check()
+	for _, k := range []string{"OPENAI_API_KEY", "OpenAI_API_Key"} {
+		if _, err := Call(h.addr, h.operator, Request{Version: Version, Op: "has", Key: k}, nil); err != ErrKeyNotFound {
+			t.Fatal("unexpected case-insensitive lookup", k, err)
+		}
+	}
+}
+
+func TestKeyAndIdentityGrammars(t *testing.T) {
+	h := setup(t)
+	if Name("Dev") || Name("dev_team") || !Name("dev-team") {
+		t.Fatal("non-key names changed")
+	}
+	x := h.p.Executors["github-read"]
+	x.Key = "Dev.GH_TOKEN"
+	h.p.Executors["github-read"] = x
+	p, err := Parse(encode(t, h.p))
+	must(t, err)
+	r := Request{Version: Version, Op: "create", Key: x.Key, Value: "fixture"}
+	if p.allows(p.Identities["operator"], r) {
+		t.Fatal("executor key not protected")
+	}
+	r.Key = "dev.gh_token"
+	if !p.allows(p.Identities["operator"], r) {
+		t.Fatal("executor protection matched a different key")
 	}
 }
 
