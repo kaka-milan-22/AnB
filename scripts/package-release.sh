@@ -42,7 +42,7 @@ for target in darwin-arm64 linux-arm64 linux-amd64; do
     # The signer validates keys independently. Pin this exact signed artifact.
     CGO_ENABLED=1 scripts/cryptokit.sh signer-build "$pkg/alice-signer"
     codesign --verify --strict '-R=identifier "org.anb.alice.signer"' "$pkg/alice-signer"
-    "$pkg/alice-signer" version | grep -Fx "alice-signer 1.0.2 IPC 1 wire 401"
+    "$pkg/alice-signer" version | grep -Fx "alice-signer 1.1.0 IPC 1 wire 401"
     signer=$(hash "$pkg/alice-signer")
     printf '%s\n' "$signer" > "$pkg/alice-signer.sha256"
     echo "alice-signer SHA-256 $signer"

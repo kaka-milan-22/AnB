@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+The v5.1 development build adds [Device Password enrollment](docs/cryptokit.md) for Apple Silicon Macs without Touch ID. Use `alice identity enroll --approval-mode device-password` with the normal enrollment arguments. Touch ID remains the default. Both modes require a fresh approval for each sensitive operation. `alice doctor` reports the registered mode and local capability. macOS handles password entry.
+
+The new signer 1.1.0 needs administrator enrollment, independent key verification and credential rotation when replacing the previous ad-hoc signer. Wire 401, IPC 1, Bob authorization and Vault formats remain compatible. Recovery accepts older profiles and supports an explicit mode for a new Mac. Windows and Linux have no active approval provider. Mac mini hardware acceptance is pending.
+
 [`alice list`](docs/cli-messages.md#alice-list) and `alice list --json` now select only the `default` namespace. Scripts that need all namespaces should use `alice list -a` or `alice list -a --json`. This change only requires updating the Alice CLI.
 
 ## v5.0.5 — Case-sensitive Vault keys and namespace filtering
@@ -10,7 +14,7 @@ Alice, alice-signer, Bob and the backup codec preserve ASCII case, digits, under
 
 [`alice list`](docs/cli-messages.md#alice-list) still lists all full keys by default. Explicit `--all` and `-a` do the same. Use `--namespace NAME` or `-ns NAME` for exact, case-sensitive filtering and short text names. Select `default` for unqualified keys. JSON retains the existing schema and full names. Alice filters one response locally. The main help and `alice list --help` share option descriptions and key rules.
 
-Use the [v5.0.3 upgrade guide](docs/upgrade.md) to enroll signer 1.0.2 and upgrade both Alice and Bob before using extended names. Older versions reject these names when opening a Vault or Policy. Wire 401, IPC 1 and the Vault format are unchanged.
+Use the [v5.0.3 upgrade guide](https://github.com/kaka-milan-22/AnB/blob/v5.0.5/docs/upgrade.md) to enroll signer 1.0.2 and upgrade both Alice and Bob before using extended names. Older versions reject these names when opening a Vault or Policy. Wire 401, IPC 1 and the Vault format are unchanged.
 
 ## v5.0.3 — Maintenance and cold recovery
 

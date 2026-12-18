@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/kaka-milan-22/AnB/v5/internal/access"
+	"github.com/kaka-milan-22/AnB/v5/internal/approval"
 	"github.com/kaka-milan-22/AnB/v5/internal/ca"
 	"github.com/kaka-milan-22/AnB/v5/internal/crypto"
 	"github.com/kaka-milan-22/AnB/v5/internal/keyname"
@@ -132,13 +133,14 @@ func validate(kind string, s snapshot) error {
 			return errors.New("expected wire 401 operator certificate")
 		}
 		var profile struct {
-			Version  int    `json:"version"`
-			Identity string `json:"identity"`
-			Address  string `json:"address"`
-			Server   string `json:"server"`
-			Label    string `json:"label"`
-			Provider string `json:"provider"`
-			Sealed   string `json:"sealed_sha256"`
+			Version  int           `json:"version"`
+			Identity string        `json:"identity"`
+			Address  string        `json:"address"`
+			Server   string        `json:"server"`
+			Label    string        `json:"label"`
+			Provider string        `json:"provider"`
+			Mode     approval.Mode `json:"approval_mode,omitempty"`
+			Sealed   string        `json:"sealed_sha256"`
 		}
 		if access.Decode(s["profile.json"], &profile) != nil || profile.Version != access.Version ||
 			profile.Identity != leaf.Subject.CommonName || !access.Name(profile.Identity) ||

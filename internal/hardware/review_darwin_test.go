@@ -16,7 +16,7 @@ func TestReviewRefusesBackgroundThread(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	// Expired fixture is safe even if Go chose the main thread.
-	reason, e := review(access.Challenge{Version: access.Version, Operation: "overwrite", Target: "Bob vault", Keys: []string{"dev.test"}, Namespaces: []string{"dev"}, Expires: 1}, "test")
+	reason, e := review(access.Challenge{Version: access.Version, Operation: "overwrite", Target: "Bob vault", Keys: []string{"dev.test"}, Namespaces: []string{"dev"}, Expires: 1}, "test", "touch-id")
 	if reason != "" || e == nil {
 		t.Fatal("approved expired or background review")
 	}

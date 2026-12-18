@@ -19,19 +19,38 @@ import (
 	"github.com/kaka-milan-22/AnB/v5/internal/version"
 )
 
+const enrollmentUsage = `identity enroll [--name NAME] --bob HOST:PORT --ca FILE [--label LABEL]
+      [--server-name NAME] [--approval-mode touch-id|device-password]
+      Default: touch-id. Use device-password on an Apple Silicon Mac without Touch ID.`
+
+const enrollmentHelp = `alice [--profile NAME] ` + enrollmentUsage + `
+  --name          Operator identity (default operator)
+  --label         New hardware key label (default identity)
+  --bob           Bob address with port
+  --server-name   Bob certificate name (default localhost)
+  --ca            Trusted CA certificate
+  --approval-mode Choose Touch ID or Device Password for this enrollment only.
+                  Enter the Mac login password only in the macOS system prompt.
+                  No automatic fallback. Changing modes requires new keys and registration.
+
+Example for a Mac mini without Touch ID:
+  alice --profile mini identity enroll --bob localhost:8443 --ca ca.crt --approval-mode device-password`
+
 var help4 = `alice [--profile NAME] COMMAND       AnB v5 (wire 401)
 Select an environment with --profile (default prod).
 
 ` + keyHelp + `
 
-  identity enroll --name NAME --bob HOST:PORT --ca FILE [--label LABEL]
+  ` + enrollmentUsage + `
+      See alice identity enroll --help for enrollment and registration.
   identity current | identity inspect | approval status | doctor [--installation]
+      doctor checks the enrolled approval mode and local availability.
   status [--json] | has KEY | get KEY [--json] | audit [--json] | policy check | gen
 ` + listUsage + `
       See alice list --help for examples.
   set [--stdin | --from-env NAME | --generate] KEY     create only
   exec --operation ID                                 fixed Bob capability
-Native confirmation and Touch ID required:
+Native confirmation and the enrolled Touch ID or Device Password required:
   set --force KEY (replace only) | rm KEY | import JSON_FILE (insert only)
   get --reveal KEY | get KEY --reveal (interactive terminal)
   template SRC DST | write DST [--content TEXT] | read FILE | redact | scan FILE
@@ -99,8 +118,15 @@ func runAlice(out *os.File, args []string, call func(signeripc.Request) (signeri
 		}
 		switch a[0] {
 		case "enroll":
+			if len(a) == 2 && (a[1] == "--help" || a[1] == "-h") {
+				_, err := fmt.Fprintln(out, enrollmentHelp)
+				return err
+			}
 			return signeripc.Enroll(name, a[1:])
 		case "inspect", "current":
+			if len(a) != 1 {
+				return signeripc.Invalid
+			}
 			cmd = "status"
 			a = nil
 		case "revoke":
@@ -147,6 +173,17 @@ func runAlice(out *os.File, args []string, call func(signeripc.Request) (signeri
 	response, e := call(q)
 	if doctor && response.Signer != "" {
 		fmt.Fprintf(out, "alice-signer %s; installation, signature, Hardened Runtime and IPC %d OK\nSecure Enclave: %t; Keychain and profile loaded: %t; Bob registration and connectivity: %t\n", response.Signer, response.Version, response.Enclave, response.Keychain, e == nil)
+		if response.Mode.Valid() {
+			fmt.Fprintf(out, "Approval mode: %s (%s), available: %t\n", response.Mode.Label(), response.Mode, response.ApprovalAvailable)
+			if !response.ApprovalAvailable && e == nil {
+				if !response.Enclave {
+					return errors.New("Secure Enclave unavailable")
+				}
+				return fmt.Errorf("%s unavailable for this profile", response.Mode.Label())
+			}
+		} else if response.Keychain && strings.HasPrefix(response.Signer, "1.0.") {
+			fmt.Fprintln(out, "Approval mode: Touch ID (legacy signer, availability unknown)")
+		}
 	}
 	if e != nil {
 		return e

@@ -5,6 +5,7 @@ package hardware
 /*
 #include <stdint.h>
 int32_t anbEnclaveAvailable(void);
+int32_t anbPasswordAvailable(void);
 int32_t anbLocalACL(void);
 int32_t anbSealedState(const char*,uint8_t*,int32_t,int32_t);
 int32_t anbReview(const char*, char*, int32_t);
@@ -18,13 +19,20 @@ import (
 	"unsafe"
 
 	"github.com/kaka-milan-22/AnB/v5/internal/access"
+	"github.com/kaka-milan-22/AnB/v5/internal/approval"
 )
 
-func review(c access.Challenge, environment string) (string, error) {
+func passwordAvailable() bool { return C.anbPasswordAvailable() == 1 }
+
+func review(c access.Challenge, environment string, mode approval.Mode) (string, error) {
+	if !mode.Valid() {
+		return "", approval.ErrMode
+	}
 	data, e := json.Marshal(struct {
 		access.Challenge
-		Environment string
-	}{c, environment})
+		Environment  string
+		ApprovalMode approval.Mode
+	}{c, environment, mode})
 	if e != nil || len(data) > 32768 {
 		return "", unavailable
 	}
@@ -45,8 +53,10 @@ func review(c access.Challenge, environment string) (string, error) {
 
 const CryptoKitEnabled = true
 
+func Native() Provider { return cryptoKitProvider{} }
+
 // A generation request is explicit. Missing state must never rotate a key.
-func sealedOperation(approval bool, block []byte, create bool, digest []byte, reason string) (raw, sealed []byte, err error) {
+func sealedOperation(purpose keyPurpose, block []byte, create bool, digest []byte, reason string) (raw, sealed []byte, err error) {
 	if create != (len(block) == 0) || len(block) > maxBlock || (digest != nil && (create || len(digest) != 32)) {
 		return nil, nil, unavailable
 	}
@@ -61,7 +71,20 @@ func sealedOperation(approval bool, block []byte, create bool, digest []byte, re
 	why := C.CString(reason)
 	defer C.free(unsafe.Pointer(why))
 	buf := make([]byte, 72)
-	n := int(C.anbCryptoKit(C.int32_t(flag(approval)), (*C.uint8_t)(unsafe.Pointer(&block[0])), C.int32_t(count), C.int32_t(len(block)), hash, why, (*C.uint8_t)(unsafe.Pointer(&buf[0]))))
+	n := int(C.anbCryptoKit(C.int32_t(purpose), (*C.uint8_t)(unsafe.Pointer(&block[0])), C.int32_t(count), C.int32_t(len(block)), hash, why, (*C.uint8_t)(unsafe.Pointer(&buf[0]))))
+	if purpose == tlsKey && n <= 0 {
+		return nil, nil, unavailable
+	}
+	if purpose == passwordKey && n <= 0 {
+		switch n {
+		case -1:
+			return nil, nil, ErrCancelled
+		case -4:
+			return nil, nil, ErrPasswordFailed
+		default:
+			return nil, nil, ErrPasswordUnavailable
+		}
+	}
 	if n == -1 {
 		return nil, nil, ErrTouchCancelled
 	}

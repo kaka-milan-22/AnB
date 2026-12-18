@@ -2,6 +2,18 @@
 
 适用 Apple Silicon Mac、AnB v5.0.5、alice-signer 1.0.2、Wire / Policy 401、IPC 1。目标是用原 Vault 和离线 CA 恢复服务，在新 Mac 上更换两把硬件 Key，并吊销旧设备的 operator。原电脑无需开机。
 
+## v5.1 开发版的 Mac mini 恢复
+
+无 Touch ID 的 Apple Silicon Mac mini 需要包含 signer 1.1.0 的新版 Darwin 工具包。当前发布的 v5.0.5 工具包仍需 Touch ID。新版支持 v5.0.5 完整备份。下文的工具包路径、摘要和验收版本请按实际已核验的新版替换。
+
+在第 3 步新 Mac 正式恢复时，仅执行一次 recover。要从 Touch ID 换为 Device Password，使用下面的命令替代默认命令。
+
+```bash
+"$DR" recover --approval-mode device-password --sha256 "$SHA" --checkpoint "$CHECKPOINT"
+```
+
+省略该参数时沿用备份中的模式，旧 Profile 默认 Touch ID。只有 recover 接受该参数。安装前检查硬件能力，生成新 Key 时核对 Approval mode，在 macOS 系统窗口完成登录密码认证。核对公钥、独立签发和吊销旧身份的流程保持不变。恢复后用 `alice doctor` 核实模式，再按[验收流程](acceptance.md)测试。
+
 ## 现在就做的准备
 
 请把恢复工具包和对应 SHA-256 存到原电脑以外的可信介质。工具包包含本手册、脚本和固定版本的 macOS Release，不含 Vault、age 私钥、Master Password 或 CA 私钥。
@@ -20,7 +32,7 @@
 
 ## 1. 裸机准备
 
-使用本人管理的新 Apple Silicon Mac，启用 FileVault，设置 Touch ID。恢复前不要注册其他指纹。安装 Command Line Tools、Homebrew 和 OrbStack，打开 OrbStack 完成首次初始化。无需完整 Xcode。用官方安装方式安装 [Homebrew](https://brew.sh/) 和 [OrbStack](https://orbstack.dev/)，再在终端检查依赖。
+使用本人管理的新 Apple Silicon Mac，启用 FileVault。选择 Touch ID 时需设置本人指纹，选择 Device Password 时需设置本机账户登录密码。安装 Command Line Tools、Homebrew 和 OrbStack，打开 OrbStack 完成首次初始化。无需完整 Xcode。用官方安装方式安装 [Homebrew](https://brew.sh/) 和 [OrbStack](https://orbstack.dev/)，再在终端检查依赖。
 
 ```bash
 xcode-select --install                  # 已安装则跳过
@@ -119,7 +131,7 @@ docker exec anb-bob-prod /bob version
 
 确认 Alice 为 v5.0.5、Bob 版本与受信快照一致、signer 为 1.0.2、IPC 1、Wire 401，operator 证书为新指纹，revision 已增加。不要把旧 Mac 的 pin 填回去。日常可将 `/Library/AnB/bin` 加到 PATH。若继续使用 Codex，先由本人独立复核新指纹和 revision，再同步原有 Skill 的 pin 和最低 revision，保留原有访问范围。
 
-以下仅限本人在可信终端逐条执行，测试专用随机名称。新增和 Metadata 查询不触发 Touch ID，覆盖、显示和删除各需要一次独立认证。若新增失败，不得继续覆盖或删除。不要将明文贴到外部系统。
+以下仅限本人在可信终端逐条执行，测试专用随机名称。新增和 Metadata 查询不触发审批，覆盖、显示和删除各需要一次独立认证。若新增失败，不得继续覆盖或删除。不要将明文贴到外部系统。
 
 ```bash
 K="dev.dr-$(uuidgen | tr A-Z a-z)"

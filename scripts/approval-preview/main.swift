@@ -3,13 +3,7 @@ import AppKit
 import LocalAuthentication
 import SwiftUI
 
-@available(macOS 13.0, *)
-@MainActor func previews() throws {
-  let app = NSApplication.shared
-  app.setActivationPolicy(.prohibited)
-  app.appearance = NSAppearance(named: .darkAqua)
-  let h = String(repeating: "ab12cd34", count: 8)
-  let start = Int64(Date().timeIntervalSince1970 * 1000)
+func testControls() {
   for action: Action in [.escape, .cancel, .close, .approve, .expired] {
     let d = Decision()
     precondition(d.finish(action, valid: true))
@@ -19,8 +13,26 @@ import SwiftUI
   let late = Decision()
   precondition(late.finish(.approve, valid: false) && late.result == -2)
   precondition(authenticationError(LAError(.userCancel)) == -1)
+  precondition(authenticationError(LAError(.systemCancel)) == -1)
+  precondition(authenticationError(LAError(.appCancel)) == -1)
+  precondition(authenticationError(NSError(domain: NSOSStatusErrorDomain, code: Int(errSecAuthFailed))) == -4)
   precondition(authenticationError(LAError(.authenticationFailed)) == -4)
   precondition(authenticationError(LAError(.biometryLockout)) == -3)
+  precondition(KeyPurpose.tls.flags == [.privateKeyUsage])
+  precondition(KeyPurpose.touchID.flags == [.privateKeyUsage, .biometryCurrentSet])
+  precondition(KeyPurpose.devicePassword.flags == [.privateKeyUsage, .devicePasscode])
+  precondition(KeyPurpose.devicePassword.accessControl() != nil)
+  precondition(KeyPurpose(rawValue: 3) == nil)
+  print("PASS distinct TLS, Touch ID and Device Password controls")
+}
+
+@available(macOS 13.0, *)
+@MainActor func previews() throws {
+  let app = NSApplication.shared
+  app.setActivationPolicy(.prohibited)
+  app.appearance = NSAppearance(named: .darkAqua)
+  let h = String(repeating: "ab12cd34", count: 8)
+  let start = Int64(Date().timeIntervalSince1970 * 1000)
   for op in ["import", "delete", "reveal", "overwrite", "scan", "expired", "details", "english"]
   {
     let c = Review(
@@ -29,7 +41,8 @@ import SwiftUI
       Target: op == "reveal" ? "Interactive Terminal" : "Bob vault",
       Parameters: h, ID: h, Instance: h, Nonce: h, Channel: h, Fingerprint: h, Snapshot: h,
       Keys: ["dev.touchid-test"], Namespaces: ["dev"], Issued: start - 2000,
-      Expires: start + 28000, Revision: 2, Version: 401, Environment: "test")
+      Expires: start + 28000, Revision: 2, Version: 401, Environment: "test",
+      ApprovalMode: op == "details" ? "device-password" : "touch-id")
     let copy = Copy(item: c)
     precondition(c.safe)
     if op == "reveal" {
@@ -84,4 +97,7 @@ import SwiftUI
   }
   print("PASS decision model, expiry, reason and synthetic LA errors")
 }
-if #available(macOS 13.0, *) { try MainActor.assumeIsolated { try previews() } }
+testControls()
+if #available(macOS 13.0, *), CommandLine.arguments.count == 2 {
+  try MainActor.assumeIsolated { try previews() }
+}

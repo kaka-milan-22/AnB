@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/kaka-milan-22/AnB/v5/internal/approval"
 )
 
 const Base = "/Library/AnB"
@@ -66,6 +68,9 @@ func system(path string, args ...string) ([]byte, error) {
 }
 
 func CheckInstall() error {
+	if err := approval.PlatformError(); err != nil {
+		return err
+	}
 	if Protected(Path, Pin) != nil {
 		return Untrusted
 	}

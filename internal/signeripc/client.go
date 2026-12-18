@@ -2,11 +2,14 @@ package signeripc
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kaka-milan-22/AnB/v5/internal/approval"
 )
 
 func command(ctx context.Context, path string, args ...string) *exec.Cmd {
@@ -19,12 +22,28 @@ func command(ctx context.Context, path string, args ...string) *exec.Cmd {
 // Enrollment is a separate, interactive staging operation. No enroll fields
 // are recognized by the normal business protocol.
 func Enroll(profile string, args []string) error {
+	opts, e := ParseEnrollment(args)
+	if e != nil {
+		return e
+	}
 	if e := CheckInstall(); e != nil {
 		return e
 	}
+	if opts.Mode == approval.DevicePassword {
+		ok, err := installedModeSupport()
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("Device Password enrollment requires alice-signer 1.1.0 or later")
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	if command(ctx, Path, append([]string{"enroll", profile}, args...)...).Run() != nil {
+	if err := command(ctx, Path, append([]string{"enroll", profile}, args...)...).Run(); err != nil {
+		if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 1 {
+			return errors.New("enrollment did not complete")
+		}
 		return Lost
 	}
 	return nil
@@ -34,7 +53,33 @@ func Call(q Request) (Response, error) {
 	if e := CheckInstall(); e != nil {
 		return Response{}, e
 	}
+	if q.Operation == "doctor" {
+		// Older IPC 1 clients reject unknown fields and older signers
+		// reject unknown operations. Negotiate locally, never retry Bob.
+		ok, err := installedModeSupport()
+		if err != nil {
+			return Response{}, err
+		}
+		if ok {
+			q.Operation = "doctor-approval"
+		}
+	}
 	return exchange(Path, q, 210*time.Second)
+}
+
+func installedModeSupport() (bool, error) {
+	b, err := system(Path, "version")
+	if err != nil {
+		return false, Lost
+	}
+	return supportsApprovalMode(string(b))
+}
+
+func supportsApprovalMode(version string) (bool, error) {
+	if err := checkVersion(version); err != nil {
+		return false, err
+	}
+	return !strings.HasPrefix(strings.Fields(version)[1], "1.0."), nil
 }
 
 func exchange(path string, q Request, timeout time.Duration) (Response, error) {

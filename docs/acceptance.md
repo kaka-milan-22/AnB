@@ -19,6 +19,20 @@ uv run --no-project --python 3.13 scripts/test-anb-recovery.py
 
 记录正式 signer 和 CLI A 的 SHA-256、CDHash、证书指纹和 Policy revision。在测试账户完成一次 enrollment，验证连接、新增、Metadata 查询，取消覆盖后确认原 Metadata 未变。用 Administrator 安装工具切到不同构建的 CLI B，再回退至 A，每次都复核相同的 signer、证书、revision 和 Bob 实例。期间不应出现重复 enrollment、ACL 变更或新 Keychain item。
 
+## 无 Touch ID 的 Mac mini 人工验收
+
+在独立 Apple Silicon Mac mini 的测试账户中设置登录密码，不连接 Touch ID 键盘。在本机 GUI 会话执行以下命令。此测试不读取生产 Profile，不把 sealed pair 保存到 Keychain，使用临时 CA、loopback Bob 和合成值。
+
+```sh
+out=$(mktemp -d)
+scripts/cryptokit.sh build -o "$out/smoke" ./scripts/cryptokit-smoke &&
+  "$out/smoke" --approval-mode device-password --ux
+```
+
+首次创建 Approval Key 时核对 Device Password，预期一次系统密码认证。随后 CSR、TLS、create 和查询应静默完成。overwrite、reveal、delete 各需独立确认和一次 macOS 登录密码，合计四次密码认证。连续操作也必须各自认证。检查密码只由系统收取，值不打印。另在配有 Touch ID 或 Apple Watch 的测试机上排除其他认证方式。任何静默成功或替代认证均不通过验收。
+
+分别取消确认、取消系统提示、输入错误密码和等待过期。确认无有效 Proof、无明文交付、Vault 未被该操作修改。按[注册流程](cryptokit.md)在独立环境继续验收真实 Keychain、重启、改密、import、锁定、换机恢复和旧凭据吊销。用 `alice --profile mini doctor` 核对模式与可用性。自动化和离屏 UI 测试不能证明真实密码提示次数。
+
 ## Touch ID 人工验收
 
 在独立 GUI 测试账户、Apple Silicon 与已配置 Touch ID 的 Mac 上执行。不要使用生产 Profile、Vault、端口、凭据或 Keychain。记录 macOS、签名、构建、提示次数、审计结果和失败后的 Vault 摘要，不记录值。

@@ -12,12 +12,13 @@ import (
 	"unicode"
 
 	"github.com/kaka-milan-22/AnB/v5/internal/access"
+	"github.com/kaka-milan-22/AnB/v5/internal/approval"
 	"github.com/kaka-milan-22/AnB/v5/internal/hardware"
 	ipc "github.com/kaka-milan-22/AnB/v5/internal/signeripc"
 	"golang.org/x/sys/unix"
 )
 
-const signerVersion = "1.0.2"
+const signerVersion = "1.1.0"
 
 var (
 	errNoProfile = errors.New("profile not found")
@@ -46,13 +47,30 @@ func main() {
 		fmt.Printf("alice-signer %s IPC %d wire %d\n", signerVersion, ipc.Version, access.Version)
 		return
 	}
+	// A verified recovery kit probes the new Mac before changing it. This
+	// entry point cannot create keys, open a profile or authorize a request.
+	if len(os.Args) == 3 && os.Args[1] == "check-approval" {
+		if err := hardware.Native().CheckApproval(approval.Mode(os.Args[2])); err != nil {
+			fmt.Fprintln(os.Stderr, "alice-signer:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	self, e := os.Executable()
 	if e != nil || self != ipc.Path || !hardware.CryptoKitEnabled || !secureProcess() || ipc.CheckInstall() != nil {
 		os.Exit(2)
 	}
 	if len(os.Args) > 2 && os.Args[1] == "enroll" {
-		if enroll(os.Args[2], os.Args[3:]) != nil {
-			fmt.Fprintln(os.Stderr, "alice-signer: enrollment cancelled or failed")
+		if err := enroll(os.Args[2], os.Args[3:]); err != nil {
+			code := errorCode(err)
+			switch {
+			case errors.Is(err, approval.ErrMode):
+				fmt.Fprintln(os.Stderr, "alice-signer:", approval.ErrMode)
+			case code != "refused":
+				fmt.Fprintln(os.Stderr, "alice-signer:", (ipc.Request{}).Error(code))
+			default:
+				fmt.Fprintln(os.Stderr, "alice-signer: enrollment cancelled or failed")
+			}
 			os.Exit(1)
 		}
 		return
@@ -121,6 +139,7 @@ func errorCode(e error) string {
 		{access.ErrExecutorRefused, "executor refused"}, {access.ErrExecutorUnavailable, "executor unavailable"},
 		{access.ErrCapacity, "capacity"}, {access.ErrInvalidOperation, "v4 required or invalid operation"},
 		{hardware.ErrCancelled, "cancel"}, {hardware.ErrTouchCancelled, "touch-cancel"}, {hardware.ErrTouchUnavailable, "touch-unavailable"}, {hardware.ErrTouchRejected, "touch-failed"}, {hardware.ErrTouchFailed, "touch"},
+		{hardware.ErrPasswordUnavailable, "password-unavailable"}, {hardware.ErrPasswordFailed, "password-failed"}, {hardware.ErrNoEnclave, "enclave-unavailable"},
 	} {
 		if errors.Is(e, pair.err) {
 			return pair.code
@@ -134,11 +153,16 @@ func handle(ctx context.Context, q ipc.Request, reply *ipc.Response) error {
 	if e != nil {
 		return e
 	}
-	if q.Operation == "doctor" {
+	if q.Operation == "doctor" || q.Operation == "doctor-approval" {
 		reply.Enclave = hardware.EnclaveAvailable()
 	}
 	call := func(check func() error) (access.Response, error) {
 		p, cfg, device, e := config(q.Profile)
+		if q.Operation == "doctor-approval" && (e == nil || errors.Is(e, errKeychain)) {
+			// A trusted profile can still report its mode when its keys are locked.
+			reply.Mode = p.Mode.Stored()
+			reply.ApprovalAvailable = e == nil && hardware.Native().CheckApproval(reply.Mode) == nil
+		}
 		if e != nil {
 			return access.Response{}, e
 		}

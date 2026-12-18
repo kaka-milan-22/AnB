@@ -2,14 +2,14 @@
 
 ## v5.1 · 跨平台统一审批
 
-**已纳入 v5.1，尚未实现。** 目标是在没有 Touch ID 的 Apple Silicon Mac mini、Windows 和 Linux 上，用当前用户的系统登录密码完成 enrollment 和敏感操作审批。三端共用一套 Alice 命令、审批流程和验收标准。Mac mini 是首个实机验收场景。
+**第一阶段仅实现 Apple Silicon Mac。** `main` 已加入 [Device Password enrollment](cryptokit.md)、Profile 绑定、逐次审批、诊断和换机恢复。尚未发布，待在无 Touch ID 的 Mac mini 上完成[实机验收](acceptance.md)。Windows 和 Linux 暂时只保留 `hardware.Provider` 接口，缺少原生实现时拒绝 enrollment 和签名。
 
 ### 用户体验
 
 | 认证模式 | 适用场景 | 每次敏感操作 |
 |---|---|---|
 | Touch ID | 已配置 Touch ID 的 Mac | 核对操作后，通过 Touch ID 授权 |
-| Device Password | 无 Touch ID 的 Mac mini、Windows、Linux | 核对操作后，在系统认证窗口输入当前用户的登录密码 |
+| Device Password | 无 Touch ID 的 Mac mini，Windows 和 Linux 待实现 | 核对操作后，在系统认证窗口输入当前用户的登录密码 |
 
 在 enrollment 时明确选择模式，由 Administrator 核对后固定到受保护的 Profile 和对应的 Approval Key。现有 Touch ID Profile 保留原行为。切换模式需要重新 enrollment 和轮换凭据。运行时禁止通过参数、环境变量或认证失败自动切换模式。
 
@@ -23,7 +23,7 @@
 
 | 平台 | 需要验证的实现路径 | 验收重点 |
 |---|---|---|
-| macOS | Secure Enclave、Keychain 和系统密码认证 | 在没有指纹和外接 Touch ID 的 Mac mini 上完成注册、恢复和逐次签名。[通用认证策略](https://developer.apple.com/documentation/localauthentication/lapolicy/deviceownerauthentication)还允许 Apple Watch 或生物认证，需验证能否单独约束为登录密码。 |
+| macOS | Secure Enclave、Keychain 和 [devicePasscode](https://developer.apple.com/documentation/security/secaccesscontrolcreateflags/devicepasscode) | 在没有指纹和外接 Touch ID 的 Mac mini 上完成注册、恢复和逐次签名。另验有指纹或 Apple Watch 时也只能使用密码。 |
 | Windows | 系统账户认证与 TPM 支持的签名密钥 | 验证当前账户、硬件密钥和本次请求的绑定。[Windows Hello](https://learn.microsoft.com/windows/apps/develop/security/windows-hello) 的 PIN 或生物认证不能代替登录密码验收，排除纯软件密钥回退。 |
 | Linux | 系统认证代理、PAM 与 TPM 2.0 | 验证当前账户的密码认证只授权本次签名。排除 [polkit 缓存授权](https://polkit.pages.freedesktop.org/polkit/polkit.8.html)、其他管理员代验和任意同 UID 进程直接调用密钥。 |
 

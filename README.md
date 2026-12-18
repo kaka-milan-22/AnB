@@ -4,21 +4,21 @@ Alice 是唯一受支持的客户端，Bob 是唯一授权中心。每个环境�
 
 ## v5.0.5
 
-[下载与校验](https://github.com/kaka-milan-22/AnB/releases/tag/v5.0.5) · [版本记录](CHANGELOG.md) · [升级与回滚](docs/upgrade.md) · [裸机恢复](docs/disaster-recovery.md)
+[下载与校验](https://github.com/kaka-milan-22/AnB/releases/tag/v5.0.5) · [版本记录](CHANGELOG.md) · [升级与回滚](https://github.com/kaka-milan-22/AnB/blob/v5.0.5/docs/upgrade.md) · [裸机恢复](docs/disaster-recovery.md)
 
-[v5.1 开发计划](docs/roadmap.md) · 为无 Touch ID 的 Mac mini、Windows 和 Linux 统一规划 Device Password 审批，尚未上线。
+**v5.1 开发版** 在 Apple Silicon Mac 上新增 [Device Password](docs/cryptokit.md)。无 Touch ID 的 Mac mini 可在新设备 enrollment 时指定 `--approval-mode device-password`，通过 macOS 系统窗口输入登录密码。默认仍为 Touch ID。需要新版 Alice 和 signer 1.1.0，已发布的 v5.0.5 不含此功能。正式使用前须完成 [Mac mini 实机验收](docs/acceptance.md)。Windows 和 Linux 仅预留 [Provider 接口](docs/roadmap.md)。
 
 Key 保留原名并严格区分大小写。`OPENAI_API_KEY`、`openai_api_key` 和 `OPENAI-API-KEY` 可以同时存在。支持 `KEY` 和 `NAMESPACE.KEY`，每段允许 ASCII 大小写字母、数字、下划线和内部连字符，完整名称最多 128 字节。旧 Key 原样保留，无需迁移 Vault。
 
 ```text
-Alice CLI → IPC v1 → alice-signer 1.0.2 → mTLS / Wire 401 → Bob
+Alice CLI → IPC v1 → alice-signer → mTLS / Wire 401 → Bob
 ```
 
 | 操作 | 授权 |
 |---|---|
-| status、list、has、Metadata、脱敏 audit、新增 | mTLS，免 Touch ID |
+| status、list、has、Metadata、脱敏 audit、新增 | mTLS，无需审批 |
 | exec | Bob 注册的固定 Executor ID，未命中直接拒绝 |
-| 覆盖、删除、reveal、import | 原生确认 + 每次独立 Touch ID |
+| 覆盖、删除、reveal、import | 原生确认 + 每次独立使用已登记的 Touch ID 或 Device Password |
 | 文件和进程明文操作 | 额外要求 isolated_console |
 | Policy、证书和 Allowlist | 离线 Administrator |
 
@@ -28,7 +28,7 @@ macOS arm64 提供硬件客户端。Bob 支持 Linux arm64 和 amd64。Wire 401 
 
 **首次安装**　先独立核对 SHA256SUMS 的摘要和对应平台归档，再解压到 Administrator 保护的目录。按顺序准备 [Docker Bob](docs/docker.md)、[Policy](docs/configuration.md)、[signer 与 CLI](docs/signer.md) 和 [Enrollment](docs/cryptokit.md)。macOS 包采用 ad-hoc 签名，未经 notarization。核对包内 `alice-signer.sha256` 与独立记录的 signer 摘要。
 
-**从 v5.0.3 升级**　Alice、signer 和 Bob 都会检查 Key。旧 signer 1.0.1 不支持新名称。请按[升级与回滚手册](docs/upgrade.md)安排 Administrator 重新 enrollment，确认三者都升级后再写入新名称。macOS arm64 Release 同时是恢复工具包。独立保管包的 SHA-256、age identity、Bob 和 CA 口令、Google 账户恢复方式。
+**从 v5.0.3 升级**　Alice、signer 和 Bob 都会检查 Key。旧 signer 1.0.1 不支持新名称。请按[升级与回滚手册](https://github.com/kaka-milan-22/AnB/blob/v5.0.5/docs/upgrade.md)安排 Administrator 重新 enrollment，确认三者都升级后再写入新名称。macOS arm64 Release 同时是恢复工具包。独立保管包的 SHA-256、age identity、Bob 和 CA 口令、Google 账户恢复方式。
 
 **更早版本**　signer 1.0.0 会丢弃部分错误分类。更换 signer 前先核对[兼容性](docs/cli-messages.md)和[迁移流程](docs/signer.md)。
 
@@ -62,9 +62,9 @@ alice --profile test status
 
 [`alice list`](docs/cli-messages.md#alice-list) 精确匹配 Namespace。`dev` 不会匹配 `Dev`、`development` 或 `devops`。筛选 `dev` 时，`dev.API_Key` 的文本输出为 `API_Key`，JSON 保留 `dev.API_Key`。`--namespace` 与 `--all` 互斥，`--json` 可放在筛选参数前后。空结果正常退出。Alice 仅在本地筛选一次 `list` 返回的 Metadata，授权范围不变。
 
-默认环境为 `prod`。仅 `--profile NAME` 选择其他环境，忽略旧 `ANB_PROFILE`。普通 get 返回 Metadata。只有明确的 `key not found` 才能确认 Key 缺失，其他非零退出需按[错误分类](docs/cli-messages.md)排查。set 交互读取新值，也可使用 `--stdin` 或 `--generate`。新增只允许 insert，覆盖只允许替换已有项。exec 的 ID 必须由 Administrator 在 Bob 注册。敏感操作每次显示原生确认窗口并使用 Touch ID。收到 OUTCOME_UNKNOWN 后先核对结果，不要自动重试。
+默认环境为 `prod`。仅 `--profile NAME` 选择其他环境，忽略旧 `ANB_PROFILE`。普通 get 返回 Metadata。只有明确的 `key not found` 才能确认 Key 缺失，其他非零退出需按[错误分类](docs/cli-messages.md)排查。set 交互读取新值，也可使用 `--stdin` 或 `--generate`。新增只允许 insert，覆盖只允许替换已有项。exec 的 ID 必须由 Administrator 在 Bob 注册。敏感操作每次显示原生确认窗口并要求使用已登记的认证方式。收到 OUTCOME_UNKNOWN 后先核对结果，不要自动重试。
 
-`alice get KEY --reveal` 与 `alice get --reveal KEY` 等价。核对原生窗口并通过 Touch ID 后，结果只在当前前台终端显示一次。三路标准流必须属于同一交互式 TTY。请留意 scrollback 和受其他程序控制的 PTY。升级前阅读 [终端输出与 401 兼容性](docs/terminal-reveal.md)，只有持有 Keychain ACL 的 signer 更换构建才涉及硬件凭据迁移。
+`alice get KEY --reveal` 与 `alice get --reveal KEY` 等价。核对原生窗口并完成系统认证后，结果只在当前前台终端显示一次。三路标准流必须属于同一交互式 TTY。请留意 scrollback 和受其他程序控制的 PTY。升级前阅读 [终端输出与 401 兼容性](docs/terminal-reveal.md)，只有持有 Keychain ACL 的 signer 更换构建才涉及硬件凭据迁移。
 
 ## 独立构建
 

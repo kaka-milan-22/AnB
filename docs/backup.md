@@ -2,6 +2,8 @@
 
 ## 完整备份到 Google Drive
 
+v5.1 开发版的 codec 兼容未声明 approval_mode 的旧 Profile。新 Profile 和 signer 1.1.0 应使用配套的新备份与恢复工具。operator 归档仅记录认证模式等公开信息，不含登录密码或 Secure Enclave 私钥。换机时必须重新 enrollment。以下已发布版本说明适用于 v5.0.5。
+
 在核验过的 v5.0.5 Darwin Release 目录执行。此模式面向 OrbStack 的 anb-bob-prod、root 保护的 deployment、随包签名的 signer 1.0.2、Policy revision 至少 4，以及受信的 v5.0.1、v5.0.2、v5.0.3 或 v5.0.5 arm64 Bob。备份期间暂停证书和 Policy 变更。仍在用 signer 1.0.1 时，先用原版本的工具完成升级前备份。
 
 v5.0.5 codec 按原始字节保存 Key，大小写不同的名称分别保留。Vault 或 Policy 已含大写字母或下划线的 Key 时，请使用 v5.0.5 或支持相同规则的更新版本恢复。
@@ -128,7 +130,7 @@ export ANB_V4_BACKUP_IMAGE="$(docker image inspect --format '{{.Id}}' "$TRUSTED_
 "$V4" restore bob "$ARCHIVE" --sha256 "$SHA256" --new-volume
 ```
 
-恢复后的 Docker 文件属主为 65532:65532。若服务地址变化，检查证书 SAN，必要时用离线 CA 重新签发服务证书。已有 Mac 仍可通过受信任的网络连接 Linux Bob，并在 Mac 上使用 Touch ID。迁移 Bob 无需将 Mac 的 operator 私钥导出到 Linux。
+恢复后的 Docker 文件属主为 65532:65532。若服务地址变化，检查证书 SAN，必要时用离线 CA 重新签发服务证书。已有 Mac 仍可通过受信任的网络连接 Linux Bob，并在 Mac 上使用已登记的审批方式。迁移 Bob 无需将 Mac 的 operator 私钥导出到 Linux。
 
 ## 验证与恢复
 

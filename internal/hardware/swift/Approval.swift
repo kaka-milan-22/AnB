@@ -11,8 +11,10 @@ struct Review: Decodable {
   let Revision: UInt64
   let Version: Int
   let Environment: String
+  let ApprovalMode: String
   var expiration: Date { Date(timeIntervalSince1970: Double(Expires) / 1000) }
   var safe: Bool {
+    guard ApprovalMode == "touch-id" || ApprovalMode == "device-password" else { return false }
     if Operation == "reveal" && (Target != "Interactive Terminal" || Keys.count != 1) { return false }
     let fields = Keys + Namespaces + [Environment, Target, Requester, Approver]
     return Version == 401 && ["overwrite","delete","import","reveal","template","write","run","shell","read","redact","scan"].contains(Operation) && fields.allSatisfy { s in
@@ -203,7 +205,11 @@ struct ApprovalView: View {
         Button {
           finish(.approve)
         } label: {
-          Label("Approve with Touch ID", systemImage: "touchid")
+          if c.ApprovalMode == "device-password" {
+            Label("Approve with Device Password", systemImage: "lock")
+          } else {
+            Label("Approve with Touch ID", systemImage: "touchid")
+          }
         }.buttonStyle(AuthorizeStyle(dangerous: c.Operation == "delete"))
           .disabled(seconds <= 0)
       }.controlSize(.large)

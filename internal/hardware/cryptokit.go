@@ -3,34 +3,77 @@ package hardware
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
 
 	"github.com/kaka-milan-22/AnB/v5/internal/access"
+	"github.com/kaka-milan-22/AnB/v5/internal/approval"
 )
 
 const maxBlock = 16384
 
 var ErrNoCryptoKit = errors.New("CryptoKit unavailable in this build; use scripts/cryptokit.sh on Apple Silicon")
 
+type cryptoKitProvider struct{}
+
+func (cryptoKitProvider) CheckApproval(mode approval.Mode) error {
+	if !mode.Valid() {
+		return approval.ErrMode
+	}
+	if !CryptoKitEnabled {
+		return ErrNoCryptoKit
+	}
+	if !EnclaveAvailable() {
+		return ErrNoEnclave
+	}
+	if mode == approval.TouchID && !Available() {
+		return ErrTouchUnavailable
+	}
+	if mode == approval.DevicePassword && !passwordAvailable() {
+		return ErrPasswordUnavailable
+	}
+	return nil
+}
+
 type sealedPair struct {
-	Version  int    `json:"version"`
-	TLS      []byte `json:"tls"`
-	Approval []byte `json:"approval"`
+	Version  int           `json:"version"`
+	Mode     approval.Mode `json:"approval_mode,omitempty"`
+	TLS      []byte        `json:"tls"`
+	Approval []byte        `json:"approval"`
 }
 
 // CreateCryptoKit returns opaque device-bound representations, never scalar keys.
 func CreateCryptoKit(label string) (*Device, []byte, error) {
-	if !CryptoKitEnabled {
-		return nil, nil, ErrNoCryptoKit
-	}
-	if !Available() || len(label) == 0 || len(label) > 64 || !dialog("AnB — CryptoKit enrollment", "Create a silent TLS key and a separate Touch ID approval key for "+label+"?", true) {
-		return nil, nil, unavailable
-	}
-	return newCryptoKit()
+	return CreateCryptoKitMode(label, approval.TouchID)
 }
-func newCryptoKit() (*Device, []byte, error) {
-	pair := sealedPair{Version: access.Version}
+
+func CreateCryptoKitMode(label string, mode approval.Mode) (*Device, []byte, error) {
+	if err := (cryptoKitProvider{}).CheckApproval(mode); err != nil {
+		return nil, nil, err
+	}
+	if !access.Name(label) || !dialog("AnB — CryptoKit enrollment", "Create a silent TLS key and a separate "+mode.Label()+" approval key for "+label+"?", true) {
+		return nil, nil, ErrCancelled
+	}
+	d, b, err := newCryptoKit(mode)
+	if err != nil {
+		return nil, nil, err
+	}
+	if mode == approval.DevicePassword {
+		// Exercise the actual ACL before persisting anything. This local proof
+		// never leaves the signer and cannot be replayed as a Bob approval.
+		h := sha256.New()
+		h.Write([]byte("AnB/401/device-password-enrollment\x00"))
+		h.Write(b)
+		if _, err = d.approval.sign(h.Sum(nil), "Authorize AnB Device Password enrollment for "+label); err != nil {
+			clear(b)
+			return nil, nil, err
+		}
+	}
+	return d, b, nil
+}
+func newCryptoKit(mode approval.Mode) (*Device, []byte, error) {
+	pair := sealedPair{Version: access.Version, Mode: mode}
 	d, e := pair.open(true)
 	if e != nil {
 		return nil, nil, e
@@ -42,15 +85,27 @@ func RestoreCryptoKit(data []byte) (*Device, error) {
 	if !CryptoKitEnabled {
 		return nil, ErrNoCryptoKit
 	}
-	var pair sealedPair
-	if len(data) > 3*maxBlock || json.Unmarshal(data, &pair, json.RejectUnknownMembers(true)) != nil || pair.Version != access.Version || len(pair.TLS) == 0 || len(pair.Approval) == 0 {
-		return nil, unavailable
+	pair, err := decodePair(data)
+	if err != nil {
+		return nil, err
 	}
 	return pair.open(false)
 }
+
+func decodePair(data []byte) (sealedPair, error) {
+	var pair sealedPair
+	if len(data) > 3*maxBlock || access.Decode(data, &pair) != nil || pair.Version != access.Version || len(pair.TLS) == 0 || len(pair.Approval) == 0 {
+		return sealedPair{}, unavailable
+	}
+	return pair, nil
+}
 func (p *sealedPair) open(create bool) (*Device, error) {
-	open := func(b *[]byte, approval bool) (*signer, error) {
-		raw, block, e := sealedOperation(approval, *b, create, nil, "Load AnB public key")
+	mode := p.Mode.Stored()
+	if !mode.Valid() || (create && !p.Mode.Valid()) {
+		return nil, approval.ErrMode
+	}
+	open := func(b *[]byte, purpose keyPurpose) (*signer, error) {
+		raw, block, e := sealedOperation(purpose, *b, create, nil, "Load AnB public key")
 		if e != nil {
 			return nil, e
 		}
@@ -60,27 +115,31 @@ func (p *sealedPair) open(create bool) (*Device, error) {
 		}
 		*b = block
 		return &signer{public: pub, signDigest: func(digest []byte, reason string) ([]byte, error) {
-			sig, _, e := sealedOperation(approval, block, false, digest, reason)
+			sig, _, e := sealedOperation(purpose, block, false, digest, reason)
 			return sig, e
 		}}, nil
 	}
-	tls, e := open(&p.TLS, false)
+	tls, e := open(&p.TLS, tlsKey)
 	if e != nil {
 		return nil, e
 	}
-	approval, e := open(&p.Approval, true)
+	purpose := touchKey
+	if mode == approval.DevicePassword {
+		purpose = passwordKey
+	}
+	approvalSigner, e := open(&p.Approval, purpose)
 	if e != nil {
 		return nil, e
 	}
-	if tls.public.Equal(approval.public) {
+	if tls.public.Equal(approvalSigner.public) {
 		return nil, unavailable
 	}
-	return &Device{tls: tls, approval: approval, environment: "isolated-test"}, nil
+	return &Device{tls: tls, approval: approvalSigner, mode: mode, environment: "isolated-test"}, nil
 }
 
 // Enroll stores only device-bound CryptoKit data, without replacing any item.
-func Enroll(label string) (*Device, string, error) {
-	d, b, e := CreateCryptoKit(label)
+func (cryptoKitProvider) Enroll(label string, mode approval.Mode) (*Device, string, error) {
+	d, b, e := CreateCryptoKitMode(label, mode)
 	if e != nil {
 		return nil, "", e
 	}
@@ -98,8 +157,8 @@ func Enroll(label string) (*Device, string, error) {
 	return d, pin, nil
 }
 
-func LoadDevice(pin, environment string) (*Device, error) {
-	if len(pin) != 64 || !access.Name(environment) {
+func (cryptoKitProvider) LoadDevice(pin, environment string, expected approval.Mode) (*Device, error) {
+	if len(pin) != 64 || !access.Name(environment) || !expected.Valid() {
 		return nil, unavailable
 	}
 	b, e := protectedState(pin, nil)
@@ -107,7 +166,18 @@ func LoadDevice(pin, environment string) (*Device, error) {
 		return nil, e
 	}
 	defer clear(b)
-	d, e := RestoreCryptoKit(b)
+	return restoreDevice(b, environment, expected)
+}
+
+func restoreDevice(b []byte, environment string, expected approval.Mode) (*Device, error) {
+	pair, e := decodePair(b)
+	if e != nil {
+		return nil, e
+	}
+	if !expected.Valid() || pair.Mode.Stored() != expected {
+		return nil, ErrModeMismatch
+	}
+	d, e := pair.open(false)
 	if e != nil {
 		return nil, e
 	}

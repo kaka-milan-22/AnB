@@ -4,7 +4,7 @@
 
 Alice CLI 保留帮助、参数、Profile 名、输入与公开结果展示。version、help、gen 本地执行。每次远程请求由 CLI 启动固定的 /Library/AnB/bin/alice-signer。signer 持有整条 mTLS Session，拒绝外部 TLS transcript、任意签名或解密请求。它从 /Library/AnB/profiles/NAME 读取 Administrator 固定的 profile.json、ca.crt 和 client.crt，按 sealed_sha256 读取 Keychain，核对证书公钥。启动路径、目录链、owner、mode、ACL、签名、Hardened Runtime 与独立 SHA-256 pin 均需通过检查。安装只接受 root:wheel 0755 的本地 signer，不接受 Symlink、调试 entitlement、PATH 或环境替换。
 
-同 UID 的程序可直接调用 signer。CLI 的名称、签名、Parent PID 和环境不授予权限。Bob 校验证书、Identity、配额、Allowlist 与隔离条件。signer 用 access.Call 核对实际 TLS Channel、Identity、Operation、Target、Parameters、Nonce、时限、Revision 和 Snapshot，使用已验证的 Challenge 和本地 Profile 环境生成原生确认。每次明确确认后独立使用新的 LAContext 和 biometryCurrentSet Approval Key。Bob 在锁内复查实时 Policy、Vault Snapshot、Proof 和单次消费。客户端不能独立证明 Bob 的存储状态或用户意图。
+同 UID 的程序可直接调用 signer。CLI 的名称、签名、Parent PID 和环境不授予权限。Bob 校验证书、Identity、配额、Allowlist 与隔离条件。signer 用 access.Call 核对实际 TLS Channel、Identity、Operation、Target、Parameters、Nonce、时限、Revision 和 Snapshot，使用已验证的 Challenge 和本地 Profile 环境生成原生确认。每次明确确认后独立使用新的 LAContext 和绑定 biometryCurrentSet 或 devicePasscode 的 Approval Key。Bob 在锁内复查实时 Policy、Vault Snapshot、Proof 和单次消费。客户端不能独立证明 Bob 的存储状态或用户意图。
 
 ## IPC v1
 
@@ -20,7 +20,7 @@ signer 自行填入 Wire 401 和 Interactive Terminal。IPC 与 Wire 独立演�
 |---|---|
 | status、list、has、metadata、audit、doctor | 仅返回显式公开 Result，doctor 额外报告设备、Profile 和 Keychain 能力 |
 | create、overwrite、import、delete | 新值经私有管道提交，响应不含值。仅 create 免审批 |
-| exec | 只提交已注册 ID，Bob 控制上游、Secret、参数与输出，无 Touch ID |
+| exec | 只提交已注册 ID，Bob 控制上游、Secret、参数与输出，无需交互审批 |
 | reveal | signer 固定并复查同一前台 TTY，安全转义后显示一次，IPC 仅返回成功状态 |
 | template、write | 隔离控制台和审批，signer 持有目标目录 FD，在该目录以 0600 原子替换 |
 | run、shell | 隔离控制台和审批，signer 复查可执行文件，直接执行绝对路径。只有被批准的目标进程接收指定环境变量 |
@@ -49,13 +49,13 @@ sudo "$INSTALL" cli "$CLI" "$CLI_SHA256"
 /Library/AnB/bin/alice doctor --installation
 ```
 
-独立 pin 为 /Library/AnB/alice-signer.sha256。稳定 launcher /Library/AnB/bin/alice 读取 root 保护的 /Library/AnB/cli.sha256，在执行前校验 bin/alice-完整摘要。日常使用该 launcher 作为 alice。安装流程仅运行版本及离线安装检查。普通用户执行 alice doctor 后才连接 Bob，验证 Keychain、Secure Enclave、注册、Wire 与 Policy revision。诊断不需要 Touch ID。
+独立 pin 为 /Library/AnB/alice-signer.sha256。稳定 launcher /Library/AnB/bin/alice 读取 root 保护的 /Library/AnB/cli.sha256，在执行前校验 bin/alice-完整摘要。日常使用该 launcher 作为 alice。安装流程仅运行版本及离线安装检查。普通用户执行 alice doctor 后才连接 Bob，验证 Keychain、Secure Enclave、注册、Wire 与 Policy revision。诊断无需交互审批。新版 CLI 先在本地核对 signer 版本。signer 1.1.0 通过 doctor-approval 返回 approval_mode 和可用性，只向 Bob 发送一次 status 请求。旧版 doctor 响应保持原样。
 
 ## 首次从单体 401 迁移
 
-1. 先完成[隔离测试和真实 Touch ID 验收](acceptance.md)。保留原 Alice、公开 Profile、容器定义、镜像、脚本和受保护 pin。确认备份可恢复，冻结业务写入，记录当前 Vault 和 Envelope 摘要、Key 数、Epoch、Policy 与吊销集合。
+1. 先完成[隔离测试和所选模式的实机验收](acceptance.md)。保留原 Alice、公开 Profile、容器定义、镜像、脚本和受保护 pin。确认备份可恢复，冻结业务写入，记录当前 Vault 和 Envelope 摘要、Key 数、Epoch、Policy 与吊销集合。
 2. 在隔离环境验证 Bob 支持 Terminal Reveal，再切换至核验过的镜像。保持原 Volume、端口、UID、安全选项与唯一 writer，不迁移或重建 Vault。验证旧客户端查询。此次 signer 拆分不要求进一步变更 Bob。
-3. 安装固定 signer 和 CLI，使用 [Enrollment](cryptokit.md) 的独立 staging 名称如 prod-next 和 operator CN，核对可信原生窗口中的 CA、Bob 地址、TLS SPKI、Approval 公钥与 sealed pin。由离线 Administrator 签发新证书。不要复用或修改旧 Keychain item。
+3. 安装固定 signer 和 CLI，使用 [Enrollment](cryptokit.md) 的独立 staging 名称如 prod-next 和 operator CN，核对可信原生窗口中的 CA、Bob 地址、Approval mode、TLS SPKI、Approval 公钥与 sealed pin。由离线 Administrator 签发新证书。不要复用或修改旧 Keychain item。
 4. 在维护窗口通过更高 revision 的 policy-apply 替换唯一 operator。当前 revision 2 时新 revision 至少为 3。保留历史吊销项，并在这一次变更中吊销原叶证书。401 不允许新旧 operator 同时注册，也不允许替换后再补吊销。保持 Executor、配额、隔离规则不变。安装核验后的公开 Profile 到 prod，核对证书与 Policy。
 5. 将 deployment.sh 作为受保护的 /Library/AnB/scripts/deployment.sh 安装，目录及文件 root 所有，禁止用户写、Symlink 和额外 ACL。/Library/AnB/deployment 是 root 保护的单行文本，空格分隔完整容器 ID、sha256:镜像ID、operator 叶证书 SHA-256、最低 revision。用实际核验值，不要沿用旧证书或容器 ID。anb-start.command 仍核对原 Volume、创建时间、端口、TTY、身份与配额。使用 --check 先验证。完整备份使用受保护 Release 中的 scripts/vault.sh backup-all。保留 Go module 及 scripts/backup，先在隔离环境验证恢复。
 6. 验证 doctor、policy check、Metadata、已授权测试 Key、旧证书拒绝、审计和 Vault 完整性再开放写入。单独切换用户入口，不自动改写任何调用工具的权限或配置。

@@ -24,10 +24,10 @@ CLI 及 signer 复查固定路径、父目录、ACL、root 所有权、签名标
 
 `cryptokit-local-acl` 只用于受信的个人 Mac。该构建使用 Hardened Runtime 和 file-based Keychain 的 trusted application ACL，依赖已登录用户保护 Keychain 和拒绝意外的授权请求。系统允许用户修改 ACL，其他程序也可能主动请求访问。ad-hoc 签名不证明发布者身份。部分 SecKeychain API 已 deprecated，未来系统升级需重新验收。本次本地 signer 仅支持 cryptokit-local-acl，禁止其他 backend fallback 或将 sealed state 写入普通文件。参见 [Apple TN3137](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)。
 
-TLS 1.3 使用 X25519MLKEM768，CA 与 Bob 使用 ML-DSA-65。alice-signer 使用两把独立 P-256 Key，客户端签名没有 post-quantum 安全性。CSR 和签名只能证明持钥，无法远程证明 Secure Enclave 来源、ACL、Touch ID 或屏幕内容。Administrator 必须见证生成和核对 pin。本地 signer 要求 Hardened Runtime、有效的固定签名与不可调试的二进制文件。Data Protection Keychain 属于另一部署方案，需要独立的签名链和专属 group。禁止同组共享、过宽 entitlement、未授权 Accessibility、屏幕捕获和调试。只批准本人刚发起且内容相符的窗口。恶意 UI、已失陷的 OS、管理员或获授权后接收明文的进程超出本协议防护范围。
+TLS 1.3 使用 X25519MLKEM768，CA 与 Bob 使用 ML-DSA-65。alice-signer 使用两把独立 P-256 Key，客户端签名没有 post-quantum 安全性。CSR 和签名只能证明持钥，无法远程证明 Secure Enclave 来源、ACL、实际认证方式或屏幕内容。Administrator 必须见证生成和核对 pin。本地 signer 要求 Hardened Runtime、有效的固定签名与不可调试的二进制文件。Data Protection Keychain 属于另一部署方案，需要独立的签名链和专属 group。禁止同组共享、过宽 entitlement、未授权 Accessibility、屏幕捕获和调试。只批准本人刚发起且内容相符的窗口。恶意 UI、已失陷的 OS、管理员或获授权后接收明文的进程超出本协议防护范围。
 
 isolated_console 是 Administrator 对部署环境的声明，Bob 无法远程证明隔离。在共享工作站保持 false。导出和本地进程会把明文送入指定文件或进程，确认后路径替换、目标程序行为及终端记录仍须通过独立受控环境约束。GitHub Executor 仅向预定 GitHub API 发送凭据，信任该上游和服务端 TLS 根。外部请求一旦发出，撤销无法收回，成功与否本身可被观察。
 
 ## Terminal reveal
 
-TTY 检查限制管道、重定向和输出目标切换。任何同 UID 进程均可创建和读取 PTY。Touch ID 证明用户参与认证，不能证明调用者是 Human。只批准本人刚发起且已核对 Key、Environment、Destination 的请求。Agent-controlled PTY、scrollback、Terminal Recording、Screen Sharing 和截屏均可能保存已显示的值。签名覆盖输出方式，无法证明终端由谁控制。详见 [terminal reveal](docs/terminal-reveal.md)。
+TTY 检查限制管道、重定向和输出目标切换。任何同 UID 进程均可创建和读取 PTY。Touch ID 或 Device Password 证明用户参与认证，不能证明调用者是 Human。只批准本人刚发起且已核对 Key、Environment、Destination 的请求。Agent-controlled PTY、scrollback、Terminal Recording、Screen Sharing 和截屏均可能保存已显示的值。签名覆盖输出方式，无法证明终端由谁控制。详见 [terminal reveal](docs/terminal-reveal.md)。

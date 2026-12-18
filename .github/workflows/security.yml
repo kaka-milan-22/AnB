@@ -43,6 +43,10 @@ jobs:
           go-version-file: go.mod
       - run: go build -trimpath -o "$RUNNER_TEMP/alice" ./cmd/alice
       - run: scripts/cryptokit.sh signer-build "$RUNNER_TEMP/alice-signer"
+      - name: Check native approval controls without keys or UI
+        run: |
+          xcrun swiftc internal/hardware/swift/{Enclave,Approval}.swift scripts/approval-preview/main.swift -o "$RUNNER_TEMP/controls"
+          "$RUNNER_TEMP/controls"
       - run: scripts/cryptokit.sh local-test -race ./...
 
   cold-restore:
@@ -59,4 +63,5 @@ jobs:
         run: |
           go install filippo.io/age/cmd/...@v1.4.0
           python3 scripts/test-backup-sets.py
+          python3 scripts/test-recovery-mode.py
           python3 scripts/test-anb-recovery.py

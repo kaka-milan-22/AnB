@@ -15,12 +15,14 @@ import (
 	"encoding/json/v2"
 	"encoding/pem"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"runtime"
 	"time"
 
 	"github.com/kaka-milan-22/AnB/v5/internal/access"
+	"github.com/kaka-milan-22/AnB/v5/internal/approval"
 	"github.com/kaka-milan-22/AnB/v5/internal/ca"
 	"github.com/kaka-milan-22/AnB/v5/internal/crypto"
 	"github.com/kaka-milan-22/AnB/v5/internal/hardware"
@@ -39,9 +41,11 @@ func main() {
 }
 
 func run() error {
-	extended := len(os.Args) == 2 && os.Args[1] == "--ux"
-	if len(os.Args) > 1 && !extended {
-		return errors.New("usage: cryptokit-smoke [--ux]")
+	extended := flag.Bool("ux", false, "include sensitive operations")
+	mode := flag.String("approval-mode", string(approval.TouchID), "touch-id or device-password")
+	flag.Parse()
+	if flag.NArg() != 0 || !approval.Mode(*mode).Valid() {
+		return errors.New("usage: cryptokit-smoke [--ux] [--approval-mode touch-id|device-password]")
 	}
 	const name = "anb-local-test"
 	const target = "dev.cryptokit-test"
@@ -55,10 +59,11 @@ func run() error {
 		return err
 	}
 	fmt.Println("Isolated test: two ephemeral hardware keys, CSR, mTLS and one synthetic create.")
-	device, pair, err := hardware.CreateCryptoKit(name)
+	device, pair, err := hardware.CreateCryptoKitMode(name, approval.Mode(*mode))
 	if err != nil {
 		return err
 	}
+	defer clear(pair)
 	spki, err := x509.MarshalPKIXPublicKey(device.TLS().Public())
 	if err != nil {
 		return err
@@ -77,7 +82,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	approval, err := device.ApprovalPublic()
+	approvalPoint, err := device.ApprovalPublic()
 	if err != nil {
 		return err
 	}
@@ -90,7 +95,7 @@ func run() error {
 		return err
 	}
 	policy, err := json.Marshal(access.Policy{Version: access.Version, Revision: 1, Default: "deny", TTL: 90, Identities: map[string]access.Identity{
-		name: {Role: access.Role, Rate: 12, Fingerprint: access.Digest(leaf.Raw), SPKI: access.Digest(spki), Approval: hex.EncodeToString(approval)},
+		name: {Role: access.Role, Rate: 12, Fingerprint: access.Digest(leaf.Raw), SPKI: access.Digest(spki), Approval: hex.EncodeToString(approvalPoint)},
 	}, Executors: map[string]access.Executor{}, Revoked: []string{}})
 	if err != nil {
 		return err
@@ -157,7 +162,7 @@ func run() error {
 		return errors.New("unexpected result")
 	}
 	fmt.Println("PASS TLS 1.3 mTLS and synthetic insert without approval")
-	if extended {
+	if *extended {
 		for _, r := range []access.Request{
 			{Version: access.Version, Op: "status"}, {Version: access.Version, Op: "list"}, {Version: access.Version, Op: "has", Key: target}, {Version: access.Version, Op: "audit"}, {Version: access.Version, Op: "metadata", Key: target},
 			{Version: access.Version, Op: "overwrite", Key: target, Value: "replacement-fixture"},

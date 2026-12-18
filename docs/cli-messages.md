@@ -1,5 +1,17 @@
 # Alice CLI and diagnostics
 
+## Enrollment and approval mode
+
+```sh
+alice identity enroll --help
+alice --profile mini identity enroll --bob localhost:9443 --ca ./ca.crt --approval-mode device-password
+alice --profile mini doctor
+```
+
+On an Apple Silicon Mac with signer 1.1.0, choose `touch-id` (default) or `device-password` during [enrollment](cryptokit.md). Register the staged identity before running the full diagnostic. The profile and sealed keys pin this choice. Each approval uses a fresh system prompt. Never supply the Mac password to Alice or a shell. A mode change requires new enrollment and rotation.
+
+`alice doctor` and `alice approval status` report the mode, Secure Enclave, local capability and Bob connectivity. The probe does not test a signature. The v5.0.5 signer reports no capability data, so the CLI labels its Touch ID availability unknown. `doctor --installation` stays offline. Cancellation, failed password authentication and unavailable authentication never trigger another mode or an automatic retry.
+
 ## alice list
 
 ```text

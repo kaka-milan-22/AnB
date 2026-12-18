@@ -460,6 +460,14 @@ func TestLiveSnapshot(t *testing.T) {
 func TestOperatorProfile401(t *testing.T) {
 	s := fixture(t)["operator"]
 	original := s["profile.json"]
+	must(t, validate("operator", s))
+	for _, mode := range []string{`"touch-id"`, `"device-password"`, `""`, `null`, `false`, `"password"`, `"device-password","approval_mode":"touch-id"`} {
+		s["profile.json"] = bytes.Replace(original, []byte("{"), []byte(`{"approval_mode":`+mode+","), 1)
+		want := mode == `"touch-id"` || mode == `"device-password"`
+		if (validate("operator", s) == nil) != want {
+			t.Fatalf("wrong decision for %s", mode)
+		}
+	}
 	s["profile.json"] = bytes.Replace(original, []byte("cryptokit-local-acl"), []byte("cryptokit"), 1)
 	must(t, validate("operator", s))
 	for _, change := range [][2]string{{"401", "4"}, {"cryptokit-local-acl", "secure-enclave"}, {"test-operator", "wrong-name"}, {"sealed_sha256", "unknown"}} {

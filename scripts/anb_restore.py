@@ -34,9 +34,11 @@ TRUSTED = {
     "sha256:344f9afa22903f6d8ca1547f51655ec3e3c664cb07c4e018c2b103f296843b3b",
     "sha256:9e4aa3f10e9738064e2492f4f50a806fcd512b68836d5ea83a19b68f93c834f6",
     "sha256:7f59b29ea96d51e2cacfa52971189c72a72a333d854b2d554ed7a7a5c543ce3b",
+    "sha256:aedeb6679474f87e453dc065e90b0bc2a8c70d5f440ccd92efc1f95f565393d0",
     "@IMAGE@",
 }
 MIB = 1024**2
+APPROVAL_MODES = ("touch-id", "device-password")
 
 
 def check(ok, msg):
@@ -152,6 +154,15 @@ def cert(data):
     return digest(ssl.PEM_cert_to_DER_cert(data.decode("ascii")))
 
 
+def recovery_mode(profile, requested):
+    previous = profile.get("approval_mode", "touch-id")
+    check(previous in APPROVAL_MODES, "Invalid archived approval mode")
+    if requested is None:
+        return previous
+    check(requested in APPROVAL_MODES, "Invalid requested approval mode")
+    return requested
+
+
 def validate(tmp, tools, args):
     identity = os.environ["ANB_AGE_IDENTITY"]
     ca_id = os.environ.get("ANB_OFFLINE_AGE_IDENTITY") or identity
@@ -229,7 +240,7 @@ def validate(tmp, tools, args):
         cert(state["ca.crt"]),
         flush=True,
     )
-    return policy, state["ca.crt"], tmp / bob
+    return policy, state["ca.crt"], tmp / bob, recovery_mode(profile, args.approval_mode)
 
 
 def check_image(archive, expected, *, load=False):
@@ -439,14 +450,15 @@ def install(tools, tmp, ca):
         put(offline / name, data, "600")
 
 
-def enroll(policy, ca):
+def enroll(policy, ca, mode):
     stage = BASE / "production/stage"
     a = BASE / "bin/alice"
     bob = stage / "bob"
     label = "recover-" + secrets.token_hex(6)
     run(a, "--profile", "prod", "doctor", "--installation")
     print(
-        "Record TLS SPKI, Approval public key and sealed pair SHA-256 from the trusted window. CA:",
+        "Verify approval mode", mode,
+        "and record TLS SPKI, Approval public key and sealed pair SHA-256 from the trusted window. CA:",
         cert(ca),
         flush=True,
     )
@@ -456,6 +468,8 @@ def enroll(policy, ca):
         label,
         "identity",
         "enroll",
+        "--approval-mode",
+        mode,
         "--name",
         "operator",
         "--label",
@@ -482,6 +496,7 @@ def enroll(policy, ca):
         identity="operator",
         label=label,
         provider="cryptokit-local-acl",
+        approval_mode=mode,
         address="127.0.0.1:8443",
         server="localhost",
         sealed_sha256=sealed,
@@ -699,6 +714,10 @@ def main():
     )
     parser.add_argument("--remote", default=REMOTE)
     parser.add_argument(
+        "--approval-mode", choices=APPROVAL_MODES,
+        help="recover only: new Mac approval mode (default: archived mode, legacy Touch ID)",
+    )
+    parser.add_argument(
         "--file", type=Path, help="Local encrypted backup instead of rclone"
     )
     parser.add_argument("--sha256", help="Independent outer archive digest")
@@ -706,6 +725,8 @@ def main():
         "--checkpoint", help="Independently recorded current Policy SHA-256"
     )
     args = parser.parse_args()
+    if args.approval_mode is not None and args.action != "recover":
+        parser.error("--approval-mode is only valid with recover")
     check(os.geteuid() != 0, "Run without sudo")
     if args.action == "list":
         print(*choices(args.remote), sep="\n")
@@ -747,7 +768,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="anb-dr-", dir="/private/tmp") as folder:
         tmp = Path(folder)
         tools = release()
-        policy, ca, archive = validate(tmp, tools, args)
+        policy, ca, archive, mode = validate(tmp, tools, args)
         if args.action == "verify":
             return
         if args.action == "recover":
@@ -757,9 +778,11 @@ def main():
                 "Expected operator with rate 60",
             )
             check(policy["revision"] >= 4, "Pre-cutover policy rejected")
+            # Probe the pinned kit before creating a volume or installing files.
+            run(tools / "alice-signer", "check-approval", mode)
             confirm(
                 "RECOVER",
-                "Only on a new Mac. Verify CA, latest checkpoint and isolate the original device.",
+                f"New Mac approval mode: {mode}. Verify CA, latest checkpoint and isolate the original device.",
             )
         vol = restore_volume(tools, archive)
         if args.action == "restore":
@@ -772,7 +795,7 @@ def main():
             flush=True,
         )
         install(tools, tmp, ca)
-        new = enroll(policy, ca)
+        new = enroll(policy, ca, mode)
         checkpoint = apply_policy(tools, vol, new, tmp)
         activate(vol, new, checkpoint)
 

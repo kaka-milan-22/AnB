@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/kaka-milan-22/AnB/v5/internal/access"
+	"github.com/kaka-milan-22/AnB/v5/internal/approval"
 	"github.com/kaka-milan-22/AnB/v5/internal/hardware"
 )
 
@@ -25,5 +26,20 @@ func TestOperatorProviderBinding(t *testing.T) {
 	}
 	if (profile{Label: "test", Provider: "cryptokit", SealedHash: pin}).validProvider() {
 		t.Fatal("legacy profile")
+	}
+}
+
+func TestProfileApprovalMode(t *testing.T) {
+	p := profile{Version: access.Version, Label: "mini", Provider: hardware.StorageProvider(), SealedHash: access.Digest(nil)}
+	for _, m := range []approval.Mode{"", approval.TouchID, approval.DevicePassword, "auto"} {
+		p.Mode = m
+		if p.validProvider() != (m != "auto") {
+			t.Fatal(m)
+		}
+	}
+	for e, code := range map[error]string{hardware.ErrPasswordUnavailable: "password-unavailable", hardware.ErrPasswordFailed: "password-failed", hardware.ErrNoEnclave: "enclave-unavailable", hardware.ErrCancelled: "cancel"} {
+		if errorCode(e) != code {
+			t.Fatal(e)
+		}
 	}
 }

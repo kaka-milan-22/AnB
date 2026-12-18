@@ -12,6 +12,7 @@ import (
 	"io"
 
 	"github.com/kaka-milan-22/AnB/v5/internal/access"
+	"github.com/kaka-milan-22/AnB/v5/internal/approval"
 )
 
 const Version = 1
@@ -54,7 +55,7 @@ func (q Request) Business() (access.Request, error) {
 		return r, Invalid
 	}
 	switch q.Operation {
-	case "doctor":
+	case "doctor", "doctor-approval":
 		r.Op = "status"
 	case "reveal":
 		if r.Target != "" {
@@ -83,12 +84,14 @@ type Result struct {
 	Entries     []access.Metadata `json:"entries,omitempty"`
 }
 type Response struct {
-	Version  int     `json:"version"`
-	Signer   string  `json:"signer"`
-	Error    string  `json:"error,omitempty"`
-	Result   *Result `json:"result,omitempty"`
-	Enclave  bool    `json:"enclave,omitzero"`
-	Keychain bool    `json:"keychain,omitzero"`
+	Version           int           `json:"version"`
+	Signer            string        `json:"signer"`
+	Error             string        `json:"error,omitempty"`
+	Result            *Result       `json:"result,omitempty"`
+	Enclave           bool          `json:"enclave,omitzero"`
+	Keychain          bool          `json:"keychain,omitzero"`
+	Mode              approval.Mode `json:"approval_mode,omitempty"`
+	ApprovalAvailable bool          `json:"approval_available,omitzero"`
 }
 
 func Public(r access.Response) *Result {
@@ -213,6 +216,12 @@ func (q Request) Error(code string) error {
 		return errors.New("Touch ID unavailable")
 	case "touch-failed":
 		return errors.New("Touch ID authentication failed")
+	case "password-unavailable":
+		return errors.New("Device Password unavailable")
+	case "password-failed":
+		return errors.New("Device Password authentication failed")
+	case "enclave-unavailable":
+		return errors.New("Secure Enclave unavailable")
 	case "profile":
 		return errors.New("invalid or unenrolled profile")
 	case "keychain":

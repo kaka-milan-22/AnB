@@ -158,7 +158,8 @@ with tempfile.TemporaryDirectory(prefix="anb-dr-fixture-") as td:
                 raise AssertionError(field)
     out = d / "restore"
     out.mkdir()
-    policy, ca, archive = dr["validate"](out, tools, SimpleNamespace(**args))
+    policy, ca, archive, mode = dr["validate"](out, tools, SimpleNamespace(**args, approval_mode="device-password"))
+    assert mode == "device-password"
     assert sp.run(["docker","image","inspect",image], capture_output=True).returncode
     try:
         dr["check_image"](archive, "sha256:" + "0"*64)

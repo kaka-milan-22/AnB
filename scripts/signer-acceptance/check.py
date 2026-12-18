@@ -63,7 +63,7 @@ def build_signer(d, kc):
     hw = root / "internal/hardware/cryptokit.go"
     (d / "hw.go").write_text(hw.read_text()+"""
 func FixturePair()(*Device,string,error){
- d,b,e:=newCryptoKit();defer clear(b);if e!=nil{return nil,"",e}
+ d,b,e:=newCryptoKit(approval.TouchID);defer clear(b);if e!=nil{return nil,"",e}
  pin:=access.Digest(b)
  _,e=protectedState(pin,b)
  return d,pin,e
