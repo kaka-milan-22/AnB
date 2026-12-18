@@ -1,4 +1,24 @@
-# CLI diagnostics
+# Alice CLI and diagnostics
+
+## alice list
+
+```text
+alice [--profile NAME] list [--namespace NAME | -ns NAME | --all | -a] [--json]
+```
+
+Run `alice` or `alice --help` to see the key rules and list options. `alice list --help` and `alice list -h` show examples. Help and invalid options are handled locally. A valid listing sends a single, unchanged `list` request. Alice filters the returned Metadata locally, so the operator's authorization scope stays the same.
+
+| Command | Output |
+|---|---|
+| `alice list`, `alice list -a`, `alice list --all` | Full stored keys across all namespaces, one per line |
+| `alice list -ns dev`, `alice list --namespace dev` | Short keys in exactly `dev`, such as `API_Key` for `dev.API_Key` |
+| `alice list --namespace default` | Unqualified keys such as `OPENAI_API_KEY` |
+| `alice list --namespace dev --json`, `alice list --json -ns dev` | Filtered entries with full stored names such as `dev.API_Key` |
+| `alice list --json`, `alice list -a --json`, `alice list --json --all` | The complete JSON result |
+
+Key format is `KEY` or `NAMESPACE.KEY`, up to 128 bytes in total. Each component accepts ASCII letters, digits, underscores and internal hyphens. Alice preserves spelling and case. The filter `dev` excludes `Dev`, `development` and `devops`. The namespace `Default` is distinct from `default`. Both `--namespace NAME` and `--namespace=NAME` work, including the `-ns` alias.
+
+Use either a namespace or the all-namespaces flag. Conflicts, missing or invalid names, unknown options and unexpected positional arguments produce a diagnostic on stderr and a nonzero exit status. An empty match exits with status 0. The terminal displays `No keys found.`, a pipe receives no text, and JSON preserves the existing result schema, which omits empty `entries`. A signer or Bob error remains an error.
 
 ## v5.0.5 key names
 

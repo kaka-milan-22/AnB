@@ -1,8 +1,10 @@
 # Changelog
 
-## v5.0.5 — Case-sensitive Vault keys
+## v5.0.5 — Case-sensitive Vault keys and namespace filtering
 
 Alice, alice-signer, Bob and the backup codec preserve ASCII case, digits, underscores and internal hyphens in both parts of a key. `OPENAI_API_KEY`, `openai_api_key` and `OPENAI-API-KEY` are independent entries. Existing names and ciphertext remain unchanged. Profile, Identity and Executor IDs retain their previous rules.
+
+[`alice list`](docs/cli-messages.md#alice-list) still lists all full keys by default. Explicit `--all` and `-a` do the same. Use `--namespace NAME` or `-ns NAME` for exact, case-sensitive filtering and short text names. Select `default` for unqualified keys. JSON retains the existing schema and full names. Alice filters one response locally. The main help and `alice list --help` share option descriptions and key rules.
 
 Use the [v5.0.3 upgrade guide](docs/upgrade.md) to enroll signer 1.0.2 and upgrade both Alice and Bob before using extended names. Older versions reject these names when opening a Vault or Policy. Wire 401, IPC 1 and the Vault format are unchanged.
 

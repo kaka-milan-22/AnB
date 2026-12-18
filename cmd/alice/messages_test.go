@@ -30,6 +30,10 @@ func TestCLIMessageStreams(t *testing.T) {
 		{"set --generate Bad/Key", "invalid key: Bad/Key"},
 		{"get dev.example --reveal", "interactive terminal required"},
 		{"get --reveal dev.example", "interactive terminal required"},
+		{"list -a --namespace dev", "list: --all (-a) and --namespace (-ns) are mutually exclusive"},
+		{"list -ns", "list: --namespace or -ns requires NAME"},
+		{"list --help", ""},
+		{"", ""},
 		{"--help", ""},
 		{"version", ""},
 	} {
@@ -91,6 +95,9 @@ func TestListTerminalAndPipe(t *testing.T) {
 	defer s.Close()
 	r := &signeripc.Result{Status: "ok", Entries: []access.Metadata{{Key: "Dev.API_Key"}, {Key: "dev.api_key"}}}
 	const want = "Dev.API_Key\ndev.api_key\n"
+	textList := listOptions{}
+	jsonList := listOptions{json: true}
+	missing := listOptions{namespace: "missing"}
 	read := func(f *os.File) string {
 		t.Helper()
 		buf := make([]byte, 4096)
@@ -100,10 +107,10 @@ func TestListTerminalAndPipe(t *testing.T) {
 		}
 		return strings.ReplaceAll(string(buf[:n]), "\r", "")
 	}
-	if printPublic(s, r, true) != nil || read(m) != want {
+	if textList.print(s, r) != nil || read(m) != want {
 		t.Fatal("expected one key per line")
 	}
-	if printPublic(s, r, false) != nil || !json.Valid([]byte(read(m))) {
+	if jsonList.print(s, r) != nil || !json.Valid([]byte(read(m))) {
 		t.Fatal("explicit JSON")
 	}
 	a, b, e := os.Pipe()
@@ -112,18 +119,24 @@ func TestListTerminalAndPipe(t *testing.T) {
 	}
 	defer a.Close()
 	defer b.Close()
-	if printPublic(b, r, true) != nil || read(a) != want {
+	if textList.print(b, r) != nil || read(a) != want {
 		t.Fatal("pipe must default to key names")
 	}
-	if printPublic(b, r, false) != nil || !json.Valid([]byte(read(a))) {
+	if jsonList.print(b, r) != nil || !json.Valid([]byte(read(a))) {
 		t.Fatal("pipe must preserve JSON")
 	}
-	r.Entries[1].Key = "bad\x1b[2J"
-	if printPublic(s, r, true) != signeripc.Invalid {
+	if missing.print(s, r) != nil || read(m) != "No keys found.\n" {
+		t.Fatal("empty namespace on terminal")
+	}
+	if missing.print(b, r) != nil || textList.print(b, r) != nil || read(a) != want {
+		t.Fatal("empty namespace must write nothing to a pipe")
+	}
+	r.Entries[1].Key = "dev.bad\x1b[2J"
+	if textList.print(s, r) != signeripc.Invalid || (listOptions{namespace: "dev"}).print(s, r) != signeripc.Invalid {
 		t.Fatal("unsafe key")
 	}
 	r.Entries = nil
-	if printPublic(s, r, true) != nil || read(m) != "No keys found.\n" {
+	if textList.print(s, r) != nil || read(m) != "No keys found.\n" {
 		t.Fatal("empty list or partial output")
 	}
 }

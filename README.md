@@ -35,8 +35,13 @@ macOS arm64 提供硬件客户端。Bob 支持 Linux arm64 和 amd64。Wire 401 
 ```sh
 alice status
 alice policy check
-alice list                   # 默认每行一个 Key，管道和重定向相同
-alice list --json            # 需要结构化输出时显式指定
+alice list                   # 所有 Namespace，每行一个完整 Key
+alice list -a                # 同 alice list --all
+alice list -ns dev           # 同 alice list --namespace dev，只显示短名称
+alice list --namespace default  # 只列出没有前缀的 Key
+alice list --namespace dev --json  # 筛选 dev，JSON 保留完整 Key
+alice list -a --json         # 同 alice list --json
+alice list --help            # 所有参数和示例
 alice has dev.example
 alice get dev.example
 alice set dev.example
@@ -49,6 +54,8 @@ alice set --force dev.example
 alice rm dev.example
 alice --profile test status
 ```
+
+[`alice list`](docs/cli-messages.md#alice-list) 精确匹配 Namespace。`dev` 不会匹配 `Dev`、`development` 或 `devops`。筛选 `dev` 时，`dev.API_Key` 的文本输出为 `API_Key`，JSON 保留 `dev.API_Key`。`--namespace` 与 `--all` 互斥，`--json` 可放在筛选参数前后。空结果正常退出。Alice 仅在本地筛选一次 `list` 返回的 Metadata，授权范围不变。
 
 默认环境为 `prod`。仅 `--profile NAME` 选择其他环境，忽略旧 `ANB_PROFILE`。普通 get 返回 Metadata。只有明确的 `key not found` 才能确认 Key 缺失，其他非零退出需按[错误分类](docs/cli-messages.md)排查。set 交互读取新值，也可使用 `--stdin` 或 `--generate`。新增只允许 insert，覆盖只允许替换已有项。exec 的 ID 必须由 Administrator 在 Bob 注册。敏感操作每次显示原生确认窗口并使用 Touch ID。收到 OUTCOME_UNKNOWN 后先核对结果，不要自动重试。
 
