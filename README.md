@@ -6,6 +6,8 @@ Alice 是唯一受支持的客户端，Bob 是唯一授权中心。每个环境�
 
 [下载与校验](https://github.com/kaka-milan-22/AnB/releases/tag/v5.0.5) · [版本记录](CHANGELOG.md) · [升级与回滚](docs/upgrade.md) · [裸机恢复](docs/disaster-recovery.md)
 
+[v5.1 开发计划](docs/roadmap.md) · 为无 Touch ID 的 Mac mini、Windows 和 Linux 统一规划 Device Password 审批，尚未上线。
+
 Key 保留原名并严格区分大小写。`OPENAI_API_KEY`、`openai_api_key` 和 `OPENAI-API-KEY` 可以同时存在。支持 `KEY` 和 `NAMESPACE.KEY`，每段允许 ASCII 大小写字母、数字、下划线和内部连字符，完整名称最多 128 字节。旧 Key 原样保留，无需迁移 Vault。
 
 ```text
