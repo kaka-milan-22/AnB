@@ -268,6 +268,7 @@ cmd_backup() {
       prune_remote "$upload" "$keep"
     else
       warn "upload failed — local backup kept at $out"
+      exit 1
     fi
   fi
 }
