@@ -63,6 +63,7 @@ func TestListNamespaces(t *testing.T) {
 		},
 	}
 	const all = "Default.Mixed\nDev.Alpha\nDev_Team-2.API_Key\nOPENAI_API_KEY\ndev.API_Key\ndev.api_key\ndevelopment.Alpha\ndevops.Alpha\nopenai_api_key\n"
+	const unqualified = "OPENAI_API_KEY\nopenai_api_key\n"
 	const dev = "API_Key\napi_key\n"
 	asJSON := func(entries []access.Metadata) string {
 		want := *result
@@ -74,19 +75,22 @@ func TestListNamespaces(t *testing.T) {
 		return string(b) + "\n"
 	}
 	allJSON := asJSON(result.Entries)
+	defaultJSON := asJSON([]access.Metadata{result.Entries[3], result.Entries[8]})
 	devJSON := asJSON(result.Entries[4:6])
 	for _, tc := range []struct{ args, want string }{
-		{"list", all}, {"list -a", all}, {"list --all", all},
+		{"list", unqualified}, {"list -a", all}, {"list --all", all},
 		{"list -ns dev", dev}, {"list --namespace dev", dev},
 		{"list --namespace Dev", "Alpha\n"}, {"list -ns DEV", ""},
-		{"list --namespace default", "OPENAI_API_KEY\nopenai_api_key\n"},
+		{"list --namespace default", unqualified}, {"list -ns default", unqualified},
 		{"list --namespace Default", "Mixed\n"},
 		{"list -ns Dev_Team-2", "API_Key\n"}, {"list --namespace missing", ""},
-		{"list --json", allJSON}, {"list -a --json", allJSON}, {"list --json --all", allJSON},
+		{"list --json", defaultJSON}, {"list --json --namespace default", defaultJSON},
+		{"--profile test list --json", defaultJSON},
+		{"list -a --json", allJSON}, {"list --json --all", allJSON},
+		{"list --json -a", allJSON}, {"list --all --json", allJSON},
 		{"list --namespace dev --json", devJSON}, {"list --json -ns dev", devJSON},
 		{"--profile test list --json --namespace=dev", devJSON},
 		{"list -ns=dev --json", devJSON}, {"list --namespace DEV --json", asJSON(nil)},
-		{"list --json --namespace default", asJSON([]access.Metadata{result.Entries[3], result.Entries[8]})},
 	} {
 		t.Run(tc.args, func(t *testing.T) {
 			got, err := listCLI(t, strings.Fields(tc.args), result, 1)
@@ -97,6 +101,14 @@ func TestListNamespaces(t *testing.T) {
 				t.Fatal("filter changed the original signer result")
 			}
 		})
+	}
+	onlyDev := *result
+	onlyDev.Entries = result.Entries[4:6]
+	for args, want := range map[string]string{"list": "", "list --json": asJSON(nil), "list -a --json": devJSON} {
+		got, err := listCLI(t, strings.Fields(args), &onlyDev, 1)
+		if err != nil || got != want {
+			t.Fatalf("empty default namespace, %q: got %q, %v; want %q", args, got, err, want)
+		}
 	}
 	got, err := listCLI(t, []string{"list", "-ns", "dev"}, nil, 1)
 	if got != "" || !errors.Is(err, signeripc.Lost) {
@@ -130,7 +142,7 @@ func TestListInvalidOptionsStayLocal(t *testing.T) {
 
 func TestListHelpContract(t *testing.T) {
 	const usage = `  list [--namespace NAME | -ns NAME | --all | -a] [--json]
-      List keys across all namespaces by default.
+      With no namespace options, list only keys in the default namespace.
       --namespace, -ns NAME   Filter keys by namespace.
       --all, -a               List keys across all namespaces.
       --json                  Output structured JSON.`
@@ -144,7 +156,7 @@ func TestListHelpContract(t *testing.T) {
 			t.Fatalf("%q missing list options or key rules: %v\n%s", args, err, got)
 		}
 		if strings.Contains(args, "list") {
-			for _, example := range []string{"alice list -ns dev", "alice list --namespace default", "alice list --namespace dev --json", "alice list -a --json"} {
+			for _, example := range []string{"alice list", "alice list -a", "alice list --all", "alice list --json", "alice list -ns dev", "alice list --namespace default", "alice list --namespace dev --json", "alice list -a --json"} {
 				if !strings.Contains(got, example+"\n") {
 					t.Fatalf("missing help example %q", example)
 				}

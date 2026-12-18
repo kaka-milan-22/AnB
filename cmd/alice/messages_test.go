@@ -95,9 +95,9 @@ func TestListTerminalAndPipe(t *testing.T) {
 	defer s.Close()
 	r := &signeripc.Result{Status: "ok", Entries: []access.Metadata{{Key: "Dev.API_Key"}, {Key: "dev.api_key"}}}
 	const want = "Dev.API_Key\ndev.api_key\n"
-	textList := listOptions{}
-	jsonList := listOptions{json: true}
-	missing := listOptions{namespace: "missing"}
+	textList := listOptions{all: true}
+	jsonList := listOptions{all: true, json: true}
+	defaultList := listOptions{}
 	read := func(f *os.File) string {
 		t.Helper()
 		buf := make([]byte, 4096)
@@ -120,16 +120,16 @@ func TestListTerminalAndPipe(t *testing.T) {
 	defer a.Close()
 	defer b.Close()
 	if textList.print(b, r) != nil || read(a) != want {
-		t.Fatal("pipe must default to key names")
+		t.Fatal("--all must print full key names to a pipe")
 	}
 	if jsonList.print(b, r) != nil || !json.Valid([]byte(read(a))) {
 		t.Fatal("pipe must preserve JSON")
 	}
-	if missing.print(s, r) != nil || read(m) != "No keys found.\n" {
-		t.Fatal("empty namespace on terminal")
+	if defaultList.print(s, r) != nil || read(m) != "No keys found.\n" {
+		t.Fatal("empty default namespace on terminal")
 	}
-	if missing.print(b, r) != nil || textList.print(b, r) != nil || read(a) != want {
-		t.Fatal("empty namespace must write nothing to a pipe")
+	if defaultList.print(b, r) != nil || textList.print(b, r) != nil || read(a) != want {
+		t.Fatal("empty default namespace must write nothing to a pipe")
 	}
 	r.Entries[1].Key = "dev.bad\x1b[2J"
 	if textList.print(s, r) != signeripc.Invalid || (listOptions{namespace: "dev"}).print(s, r) != signeripc.Invalid {

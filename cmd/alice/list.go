@@ -31,7 +31,7 @@ var listFlags = [...]struct{ long, short, value, description string }{
 var listUsage = func() string {
 	var b strings.Builder
 	b.WriteString(`  list [--namespace NAME | -ns NAME | --all | -a] [--json]
-      List keys across all namespaces by default.`)
+      With no namespace options, list only keys in the default namespace.`)
 	for _, f := range listFlags {
 		label := f.long
 		if f.short != "" {
@@ -49,8 +49,9 @@ var listHelp = `alice [--profile NAME] list
 
 ` + listUsage + `
 
-By default, text shows one full key per line. With --namespace it shows short keys.
-Use --namespace default for unqualified keys. Matching is exact and case-sensitive.
+alice list is equivalent to alice list --namespace default (unqualified keys).
+Text shows short keys for one namespace and full keys with --all.
+Matching is exact and case-sensitive.
 --namespace and --all are mutually exclusive. Place --json before or after either.
 JSON keeps full names and the existing schema. An empty result exits successfully.
 
@@ -58,6 +59,7 @@ JSON keeps full names and the existing schema. An empty result exits successfull
 
 Examples:
   alice list
+  alice list --json
   alice list -a
   alice list --all
   alice list -ns dev
@@ -68,13 +70,12 @@ Examples:
   alice list --json -ns Dev_Team`
 
 type listOptions struct {
-	namespace  string
-	json, help bool
+	namespace       string
+	all, json, help bool
 }
 
 func parseListOptions(args []string) (listOptions, error) {
 	var opts listOptions
-	var all bool
 	for len(args) > 0 {
 		arg := args[0]
 		args = args[1:]
@@ -106,10 +107,10 @@ func parseListOptions(args []string) (listOptions, error) {
 			}
 			opts.namespace = value
 		case "--all":
-			if all {
+			if opts.all {
 				return opts, errors.New("list: specify --all or -a only once")
 			}
-			all = true
+			opts.all = true
 		case "--json":
 			if opts.json {
 				return opts, errors.New("list: specify --json only once")
@@ -124,7 +125,7 @@ func parseListOptions(args []string) (listOptions, error) {
 			return opts, errors.New("list: unexpected argument (use --namespace NAME or -ns NAME)")
 		}
 	}
-	if all && opts.namespace != "" {
+	if opts.all && opts.namespace != "" {
 		return opts, errors.New("list: --all (-a) and --namespace (-ns) are mutually exclusive")
 	}
 	return opts, nil
@@ -134,8 +135,11 @@ func (o listOptions) print(out *os.File, result *signeripc.Result) error {
 	if result == nil {
 		return signeripc.Invalid
 	}
-	if o.json && o.namespace == "" {
+	if o.json && o.all {
 		return printJSON(out, result)
+	}
+	if !o.all && o.namespace == "" {
+		o.namespace = keyname.Default
 	}
 	// Preserve the original result and its metadata for structured output.
 	filtered := *result
@@ -146,7 +150,7 @@ func (o listOptions) print(out *os.File, result *signeripc.Result) error {
 			return signeripc.Invalid
 		}
 		key := entry.Key
-		if o.namespace != "" {
+		if !o.all {
 			ns, short := keyname.Split(key)
 			if ns != o.namespace {
 				continue

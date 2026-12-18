@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+[`alice list`](docs/cli-messages.md#alice-list) and `alice list --json` now select only the `default` namespace. Scripts that need all namespaces should use `alice list -a` or `alice list -a --json`. This change only requires updating the Alice CLI.
+
 ## v5.0.5 — Case-sensitive Vault keys and namespace filtering
 
 Alice, alice-signer, Bob and the backup codec preserve ASCII case, digits, underscores and internal hyphens in both parts of a key. `OPENAI_API_KEY`, `openai_api_key` and `OPENAI-API-KEY` are independent entries. Existing names and ciphertext remain unchanged. Profile, Identity and Executor IDs retain their previous rules.

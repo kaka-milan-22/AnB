@@ -32,15 +32,18 @@ macOS arm64 提供硬件客户端。Bob 支持 Linux arm64 和 amd64。Wire 401 
 
 ## CLI
 
+当前 `main` 中，`alice list` 和 `alice list --json` 只列出 `default` Namespace。已发布的 v5.0.5 安装包默认列出全部 Namespace。需要跨版本保留全量结果的脚本请显式加 `-a`。
+
 ```sh
 alice status
 alice policy check
-alice list                   # 所有 Namespace，每行一个完整 Key
-alice list -a                # 同 alice list --all
+alice list                   # 只列出 default Namespace
+alice list -a                # 所有 Namespace，显示完整 Key，同 --all
 alice list -ns dev           # 同 alice list --namespace dev，只显示短名称
 alice list --namespace default  # 只列出没有前缀的 Key
 alice list --namespace dev --json  # 筛选 dev，JSON 保留完整 Key
-alice list -a --json         # 同 alice list --json
+alice list --json            # 只返回 default Namespace
+alice list -a --json         # 返回所有 Namespace，保留完整 Key
 alice list --help            # 所有参数和示例
 alice has dev.example
 alice get dev.example

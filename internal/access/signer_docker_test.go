@@ -117,11 +117,14 @@ func TestSplitDocker(t *testing.T) {
 			if !bytes.Contains(run(true, "doctor"), []byte("Secure Enclave: true")) {
 				t.Fatal("hardware capability")
 			}
-			if string(run(true, "list")) != "dev.hidden\n" {
-				t.Fatal("unexpected plain list")
+			if len(run(true, "list")) != 0 {
+				t.Fatal("expected an empty default namespace")
+			}
+			if string(run(true, "list", "-a")) != "dev.hidden\n" {
+				t.Fatal("unexpected all-namespace listing")
 			}
 			var listed Response
-			must(t, Decode(run(true, "list", "--json"), &listed))
+			must(t, Decode(run(true, "list", "--all", "--json"), &listed))
 			if len(listed.Entries) != 1 || listed.Entries[0].Key != "dev.hidden" {
 				t.Fatal("invalid list JSON")
 			}
