@@ -45,7 +45,7 @@ func TestFindingFieldsAccessible(t *testing.T) {
 }
 
 func TestLintBenignRuleProducesNoFindings(t *testing.T) {
-	r := mustParseOne(t, "^/bin/echo hello$\tKEY\t# echo hello")
+	r := mustParseOne(t, "^/bin/echo hello$\t\t# echo hello")
 	findings := Lint([]Rule{r})
 	if len(findings) != 0 {
 		t.Errorf("expected zero findings from skeleton; got %v", findings)
@@ -221,7 +221,7 @@ func TestLintMultipleFindingsPerRule(t *testing.T) {
 }
 
 func TestLintMultipleRulesIndependent(t *testing.T) {
-	r1 := mustParseOne(t, "^/bin/echo$\tK\t# echo")
+	r1 := mustParseOne(t, "^/bin/echo$\t\t# echo")
 	r2 := mustParseOne(t, "^.*$\t*\t# yolo")
 	findings := Lint([]Rule{r1, r2})
 	for _, f := range findings {

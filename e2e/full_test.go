@@ -21,16 +21,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v5/internal/aclrules"
-	"github.com/kaka-milan-22/AnB/v5/internal/authz"
-	"github.com/kaka-milan-22/AnB/v5/internal/ca"
-	"github.com/kaka-milan-22/AnB/v5/internal/client"
-	"github.com/kaka-milan-22/AnB/v5/internal/crypto"
-	"github.com/kaka-milan-22/AnB/v5/internal/keystore"
-	"github.com/kaka-milan-22/AnB/v5/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v5/internal/mtls"
-	"github.com/kaka-milan-22/AnB/v5/internal/redact"
-	"github.com/kaka-milan-22/AnB/v5/internal/server"
+	"github.com/kaka-milan-22/AnB/v3/internal/aclrules"
+	"github.com/kaka-milan-22/AnB/v3/internal/authz"
+	"github.com/kaka-milan-22/AnB/v3/internal/ca"
+	"github.com/kaka-milan-22/AnB/v3/internal/client"
+	"github.com/kaka-milan-22/AnB/v3/internal/crypto"
+	"github.com/kaka-milan-22/AnB/v3/internal/keystore"
+	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v3/internal/mtls"
+	"github.com/kaka-milan-22/AnB/v3/internal/redact"
+	"github.com/kaka-milan-22/AnB/v3/internal/server"
 )
 
 type bob struct {
@@ -349,7 +349,7 @@ func buildAlice(t *testing.T, dstDir string) string {
 	repoRoot := filepath.Join(filepath.Dir(thisFile), "..")
 
 	alicePath := filepath.Join(dstDir, "alice")
-	cmd := exec.Command("go", "build", "-tags", "anb_v3_test", "-o", alicePath, "./cmd/alice")
+	cmd := exec.Command("go", "build", "-o", alicePath, "./cmd/alice")
 	cmd.Dir = repoRoot
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -372,7 +372,7 @@ func TestAliceExecHappyPath(t *testing.T) {
 	ruleLine := aclrules.LiteralRule(
 		"/bin/sh",
 		[]string{"-c", `printf '%s' "$FOO" > "$1"`, "_", outFile},
-		[]string{"FOO"},
+		[]string{"FOO=smoke-key"},
 		"happy path test",
 	)
 	h.seedAllowlist(t, ruleLine)
@@ -461,7 +461,7 @@ func TestAliceExecFailClosedOnMissingKey(t *testing.T) {
 	ruleLine := aclrules.LiteralRule(
 		"/bin/sh",
 		[]string{"-c", `printf '%s' "$FOO" > "$1"`, "_", outFile},
-		[]string{"FOO"},
+		[]string{"FOO=nonexistent-key"},
 		"fail closed test",
 	)
 	h.seedAllowlist(t, ruleLine)

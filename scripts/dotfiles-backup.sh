@@ -1,7 +1,7 @@
 #!/bin/sh
 #
 # dotfiles-backup.sh — scan / backup / restore / list your dotfiles + Claude
-# and Codex skills as a single age-encrypted tarball. Independent dotfiles utility: same age +
+# and Codex skills as a single age-encrypted tarball. Sibling of anb-vault.sh: same age +
 # tar model, no chezmoi, no lock-in (restore is plain `age -d | tar -x`).
 #
 #   dotfiles-backup.sh scan
@@ -268,7 +268,6 @@ cmd_backup() {
       prune_remote "$upload" "$keep"
     else
       warn "upload failed — local backup kept at $out"
-      exit 1
     fi
   fi
 }

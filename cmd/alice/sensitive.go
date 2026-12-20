@@ -16,14 +16,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v5/internal/ca"
-	"github.com/kaka-milan-22/AnB/v5/internal/crypto"
-	"github.com/kaka-milan-22/AnB/v5/internal/keyname"
-	"github.com/kaka-milan-22/AnB/v5/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v5/internal/pwgen"
-	"github.com/kaka-milan-22/AnB/v5/internal/redact"
-	"github.com/kaka-milan-22/AnB/v5/internal/strength"
-	"github.com/kaka-milan-22/AnB/v5/internal/term"
+	"github.com/kaka-milan-22/AnB/v3/internal/ca"
+	"github.com/kaka-milan-22/AnB/v3/internal/crypto"
+	"github.com/kaka-milan-22/AnB/v3/internal/keyname"
+	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v3/internal/pwgen"
+	"github.com/kaka-milan-22/AnB/v3/internal/redact"
+	"github.com/kaka-milan-22/AnB/v3/internal/strength"
+	"github.com/kaka-milan-22/AnB/v3/internal/term"
 )
 
 func nowStamp() string { return time.Now().UTC().Format(time.RFC3339) }
@@ -561,31 +561,11 @@ func cmdScan(args []string) error {
 	if err != nil {
 		return fmt.Errorf("file not found: %s", pos[0])
 	}
-	s := localvault.Open(*dir)
-	vals := map[string]string{}
-	if s.VaultExists() {
-		if vals, err = decryptAllValues(s); err != nil {
-			return err
-		}
+	vals, err := decryptAllValues(localvault.Open(*dir))
+	if err != nil {
+		return err
 	}
-	lines := strings.Split(string(raw), "\n")
-	type hit struct {
-		Line int    `json:"line"`
-		Key  string `json:"key"`
-	}
-	var vaulted, suspects []hit
-	for i, line := range lines {
-		for val, key := range vals {
-			if val != "" && strings.Contains(line, val) {
-				vaulted = append(vaulted, hit{i + 1, key})
-			}
-		}
-	}
-	for i, line := range strings.Split(redact.Redact(string(raw), vals), "\n") {
-		for _, m := range unvaultedMarker.FindAllString(line, -1) {
-			suspects = append(suspects, hit{i + 1, strings.TrimSuffix(strings.TrimPrefix(m, "<agent-vault:"), ">")})
-		}
-	}
+	vaulted, suspects := redact.Scan(string(raw), vals)
 	if *asJSON {
 		b, _ := json.MarshalIndent(map[string]any{"file": pos[0], "vaulted": vaulted, "unvaulted_suspects": suspects}, "", "  ")
 		fmt.Println(string(b))
@@ -667,6 +647,7 @@ func scaffoldRulesFile(dir string) error {
 	}
 	header := `# AnB exec-allowlist rules.
 # One rule per line: <regex>\t<env-csv>\t#<label>.
+# Bind vault keys as NAME=key. Bare names and * allow literals only.
 # Implicit ^...$ anchor.
 # Default deny: unmatched invocations are rejected (TTY callers see
 # an auto-bless prompt; non-TTY callers hard-deny).

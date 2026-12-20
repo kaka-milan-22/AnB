@@ -5,8 +5,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/kaka-milan-22/AnB/v5/internal/aclrules"
-	"github.com/kaka-milan-22/AnB/v5/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v3/internal/aclrules"
+	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
 )
 
 // cmdAllowlistCheck — lint pass over exec-allowlist.rules. Reports

@@ -2,37 +2,47 @@
 //
 //	bob ca init [--cn NAME] [--ttl-years N]      generate the private CA
 //	bob init [--host h1,h2,...]                  create+wrap master key, mint server cert
-//	bob sign-operator CSR --spki HEX --out FILE
-//	bob serve [--addr :8443]                     unlock (operator password) + v4 capability service
+//	bob sign-csr <csr.pem> [--out f] [--ttl-days N]   sign an Alice CSR → client cert
+//	bob serve [--addr :8443]                     unlock (operator password) + mTLS oracle
 //
-// State lives in --dir (default ~/.anb-v4/bob or $ANB_BOB_DIR):
-// ca.crt (ca.key stays offline), server.crt/server.key, envelope.json, policy.json, vault.json.
+// State lives in --dir (default ~/.anb/bob or $ANB_BOB_DIR):
+// ca.crt/ca.key, server.crt/server.key, envelope.json, authz.json.
 package main
 
 import (
-	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-
+	"strings"
 	"syscall"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v5/internal/access"
-	"github.com/kaka-milan-22/AnB/v5/internal/ca"
-	"github.com/kaka-milan-22/AnB/v5/internal/crypto"
-	"github.com/kaka-milan-22/AnB/v5/internal/keystore"
-	"github.com/kaka-milan-22/AnB/v5/internal/mtls"
-	"github.com/kaka-milan-22/AnB/v5/internal/server"
-	"github.com/kaka-milan-22/AnB/v5/internal/statefile"
-	"github.com/kaka-milan-22/AnB/v5/internal/term"
-	"github.com/kaka-milan-22/AnB/v5/internal/version"
+	"github.com/kaka-milan-22/AnB/v3/internal/authz"
+	"github.com/kaka-milan-22/AnB/v3/internal/ca"
+	"github.com/kaka-milan-22/AnB/v3/internal/crypto"
+	"github.com/kaka-milan-22/AnB/v3/internal/keystore"
+	"github.com/kaka-milan-22/AnB/v3/internal/mtls"
+	"github.com/kaka-milan-22/AnB/v3/internal/server"
+	"github.com/kaka-milan-22/AnB/v3/internal/statefile"
+	"github.com/kaka-milan-22/AnB/v3/internal/term"
+	"github.com/kaka-milan-22/AnB/v3/internal/version"
 )
+
+const pairCodeTTL = 10 * time.Minute
+
+const authzExampleJSON = `{
+  "rules": {
+    "alice-laptop": ["*"],
+    "agent-ci":     ["ci-", "deploy-"]
+  }
+}
+`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -40,14 +50,16 @@ func main() {
 	}
 	var err error
 	switch os.Args[1] {
-	case "sign-operator", "revoke", "policy-upgrade", "policy-apply", "policy-check", "inspect", "migrate-v4":
-		err = cmdAccess(os.Args[1], os.Args[2:])
 	case "ca":
 		err = cmdCA(os.Args[2:])
 	case "init":
 		err = cmdInit(os.Args[2:])
+	case "sign-csr":
+		err = cmdSignCSR(os.Args[2:])
 	case "serve":
 		err = cmdServe(os.Args[2:])
+	case "check-authz":
+		err = cmdCheckAuthz(os.Args[2:])
 	case "rotate-master-password":
 		err = cmdRotateMasterPassword(os.Args[2:])
 	case "rotate-master-key":
@@ -75,24 +87,25 @@ func usage() {
 	const row = "  %-36s%s\n" // 2-space indent + aligned command column + description
 	w := os.Stderr
 	fmt.Fprint(w, "Usage: bob [options] <command>\n\n")
-	fmt.Fprint(w, "Operation-level authorization for Alice.\n")
+	fmt.Fprint(w, "Keep your secrets hidden from AI agents.\n")
 	fmt.Fprint(w, "https://github.com/kaka-milan-22/AnB\n\n")
 
 	fmt.Fprint(w, "Options:\n")
 	fmt.Fprintf(w, row, "-h, --help", "display help for command")
 	fmt.Fprintf(w, row, "-V, --version", "print version and exit")
 
-	fmt.Fprintln(w, "Wire 401: policy-check FILE | policy-upgrade FILE | policy-apply FILE | inspect CERT | revoke ID | sign-operator CSR --spki HEX --out FILE | migrate-v4 SOURCE_DIR")
 	fmt.Fprint(w, "\nCommands:\n")
 	fmt.Fprintf(w, row, "ca init [options]", "Create the private CA — the trust root for everyone")
 	fmt.Fprintf(w, row, "init [options]", "Generate + wrap the master key, mint the server cert")
-	fmt.Fprintf(w, row, "serve [--log-level LEVEL] [--workstation-uid UID] [options]", "Unlock the master key and run the Wire 401 service (-D to daemonize)")
+	fmt.Fprintf(w, row, "sign-csr [options] <csr.pem>", "Sign an Alice CSR → client certificate")
+	fmt.Fprintf(w, row, "serve [options]", "Unlock the master key and run the mTLS oracle (-D to daemonize)")
+	fmt.Fprintf(w, row, "check-authz [--dir DIR]", "Validate authz.json without unlocking Bob")
 	fmt.Fprintf(w, row, "rotate-master-password", "New password + new K (lazy rewrap). --keep-key keeps the old behavior (password only).")
 	fmt.Fprintf(w, row, "rotate-master-key", "Add a fresh K under the same password; --finalize <id> retires an old K.")
 	fmt.Fprintf(w, row, "list-keys", "Show K versions in envelope.json (no password needed).")
 	fmt.Fprintf(w, row, "migrate-aad", "One-shot: bind each vault entry's name as AAD (offline; backs up first).")
 
-	fmt.Fprint(w, "\nCommon: --dir DIR        state dir (default ~/.anb-v4/bob or $ANB_BOB_DIR)\n")
+	fmt.Fprint(w, "\nCommon: --dir DIR        state dir (default ~/.anb/bob or $ANB_BOB_DIR)\n")
 	fmt.Fprint(w, "        $ANB_BOB_PASSWORD master password for init/serve (else prompted on a TTY)\n")
 	os.Exit(2)
 }
@@ -107,7 +120,7 @@ func bobDir(flagDir string) string {
 		return d
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".anb-v4", "bob")
+	return filepath.Join(home, ".anb", "bob")
 }
 
 // writeFile writes data to dir/name atomically: tmp file + rename. Prevents a
@@ -124,6 +137,22 @@ func exists(dir, name string) bool {
 	return err == nil
 }
 
+func cmdCheckAuthz(args []string) error {
+	fs := newFlags("check-authz")
+	dir := fs.String("dir", "", "state dir")
+	if len(parse(fs, args)) != 0 {
+		return errors.New("usage: bob check-authz [--dir DIR]")
+	}
+	p, err := authz.OpenOrDefault(filepath.Join(bobDir(*dir), "authz.json"))
+	if err != nil {
+		return fmt.Errorf("authz.json: %w", err)
+	}
+	if p.DefaultAllow {
+		return errors.New("missing authz.json")
+	}
+	return nil
+}
+
 // --- bob ca init ---
 
 func cmdCA(args []string) error {
@@ -138,12 +167,7 @@ func cmdCA(args []string) error {
 	parse(fs, args[1:])
 
 	d := bobDir(*dir)
-	if (exists(d, "ca.key") || exists(d, "ca.crt")) && *force {
-		if e := operator(d, "Replace the trust root?"); e != nil {
-			return e
-		}
-	}
-	if (exists(d, "ca.key") || exists(d, "ca.crt")) && !*force {
+	if exists(d, "ca.key") && !*force {
 		return fmt.Errorf("CA already exists in %s (use --force to overwrite)", d)
 	}
 	authority, err := ca.NewCA(*cn, time.Duration(*years)*365*24*time.Hour)
@@ -185,11 +209,6 @@ func cmdInit(args []string) error {
 	if !exists(d, "ca.key") {
 		return fmt.Errorf("no CA in %s — run `bob ca init` first", d)
 	}
-	if !*certOnly && *force && exists(d, "envelope.json") {
-		if e := operator(d, "Replace the master key and invalidate existing ciphertext?"); e != nil {
-			return e
-		}
-	}
 	if !*certOnly && !*force && exists(d, "envelope.json") {
 		return fmt.Errorf("master key already initialized in %s (use --server-cert-only to renew the server certificate, or --force to replace the master key)", d)
 	}
@@ -230,7 +249,7 @@ func cmdInit(args []string) error {
 			return fmt.Errorf("init needs a master password: run on a TTY or set ANB_BOB_PASSWORD")
 		}
 		var perr error
-		if password, perr = term.NewBobPassword(); perr != nil {
+		if password, perr = term.ReadNewPassword("Set Bob master password: "); perr != nil {
 			return perr
 		}
 	}
@@ -261,7 +280,12 @@ func cmdInit(args []string) error {
 	if err := writeServerPair(d, authority, hostList); err != nil {
 		return err
 	}
-	fmt.Println("Install a Wire 401 policy and migrate an authenticated vault before serving.")
+	if err := writeFile(d, "authz.json.example", []byte(authzExampleJSON), 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("✓ Master key wrapped (envelope.json) and server cert minted for %v\n", hostList)
+	fmt.Println("✓ Wrote authz.json.example — copy to authz.json and edit before serving")
+	fmt.Println("  (without authz.json, `bob serve` refuses to start; pass --insecure-allow-all for local/dev)")
 	return nil
 }
 
@@ -276,6 +300,96 @@ func writeServerPair(d string, authority *ca.CA, hostList []string) error {
 	return writeFile(d, "server.key", srvKey, 0o600)
 }
 
+// --- bob sign-csr ---
+
+func cmdSignCSR(args []string) error {
+	fs := newFlags("sign-csr")
+	dir := fs.String("dir", "", "state dir")
+	out := fs.String("out", "", "write client cert here (default: stdout)")
+	days := fs.Int("ttl-days", 90, "client cert validity in days")
+	noPair := fs.Bool("no-pair", false, "skip OOB pairing — sign without an enrollment code (warned)")
+	rest := parse(fs, args)
+	if len(rest) != 1 {
+		return fmt.Errorf("usage: bob sign-csr <csr.pem> [--out FILE] [--ttl-days N] [--no-pair]")
+	}
+
+	d := bobDir(*dir)
+	caCertPEM, _ := readFile(d, "ca.crt")
+	caKeyPEM, _ := readFile(d, "ca.key")
+	authority, err := ca.LoadCA(caCertPEM, caKeyPEM)
+	if err != nil {
+		return err
+	}
+	csrPEM, err := os.ReadFile(rest[0])
+	if err != nil {
+		return err
+	}
+
+	// Pre-parse to surface CSR identity + pubkey fingerprint to the operator.
+	// CRITICAL: verify the CSR's self-signature BEFORE displaying anything.
+	// Otherwise an attacker could craft a CSR with a forged CommonName + an
+	// invalid signature; the operator would see the fake identity, confirm,
+	// and have already transmitted the pairing code OOB by the time the later
+	// SignCSR{,WithPairing} call rejected the bad signature.
+	csr, err := ca.ParseAndValidateCSR(csrPEM)
+	if err != nil {
+		return err
+	}
+	fp := sha256.Sum256(csr.RawSubjectPublicKeyInfo)
+	fpHex := hex.EncodeToString(fp[:])
+
+	if *noPair {
+		fmt.Fprintf(os.Stderr, "⚠ --no-pair: signing without an OOB pairing code (any holder of this cert can install it)\n")
+		fmt.Fprintf(os.Stderr, "→ CSR identity:  %q\n", csr.Subject.CommonName)
+		fmt.Fprintf(os.Stderr, "→ CSR pubkey fp: %s\n", fpHex)
+		ok, err := term.Confirm(fmt.Sprintf("Sign %q without pairing?", csr.Subject.CommonName), false)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("aborted")
+		}
+		certPEM, _, err := authority.SignCSR(csrPEM, time.Duration(*days)*24*time.Hour)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "✓ signed cert for identity %q\n", csr.Subject.CommonName)
+		return writeOrStdout(out, certPEM)
+	}
+
+	code, err := ca.NewPairingCode()
+	if err != nil {
+		return err
+	}
+	expires := time.Now().Add(pairCodeTTL)
+	commit := ca.PairingCommit(code, fp[:])
+
+	fmt.Fprintf(os.Stderr, "→ CSR identity:  %q\n", csr.Subject.CommonName)
+	fmt.Fprintf(os.Stderr, "→ CSR pubkey fp: %s\n", fpHex)
+	fmt.Fprintf(os.Stderr, "→ Pairing code:  %s   (show to Alice OOB; expires at %s)\n",
+		code, expires.UTC().Format("15:04:05 UTC"))
+	ok, err := term.Confirm(fmt.Sprintf("Sign %q with this pairing code?", csr.Subject.CommonName), false)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("aborted")
+	}
+
+	certPEM, _, err := authority.SignCSRWithPairing(csrPEM, time.Duration(*days)*24*time.Hour, ca.Pairing{
+		Commit:    commit,
+		ExpiresAt: expires,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "✓ signed cert for identity %q (pairing code expires at %s)\n",
+		csr.Subject.CommonName, expires.UTC().Format("15:04:05 UTC"))
+	return writeOrStdout(out, certPEM)
+}
+
+// writeOrStdout writes the cert PEM to *out (a file path) when non-empty,
+// else to os.Stdout. Always uses 0o644 for the file path.
 func writeOrStdout(out *string, certPEM []byte) error {
 	if *out != "" {
 		if err := os.WriteFile(*out, certPEM, 0o644); err != nil {
@@ -293,31 +407,39 @@ func writeOrStdout(out *string, certPEM []byte) error {
 func cmdServe(args []string) error {
 	fs := newFlags("serve")
 	dir := fs.String("dir", "", "state dir")
-	workstationUID := fs.Int("workstation-uid", -1, "workstation UID (mandatory on macOS)")
-	addr := fs.String("addr", "127.0.0.1:8443", "listen address")
+	addr := fs.String("addr", ":8443", "listen address")
 	ttl := fs.Int("ttl", 0, "idle seconds before auto-relock (0 = hold until exit)")
 	daemon := fs.Bool("D", false, "daemonize: read the password on the TTY, then detach into the background")
-	level := fs.String("log-level", "info", "debug, info, warn or error (security audit always enabled)")
 	logPath := fs.String("log", "", "log file in daemon mode (default <dir>/bob.log)")
+	allowAll := fs.Bool("insecure-allow-all", false, "serve ALLOW-ALL when no authz.json exists (dev/local only; otherwise serve refuses)")
 	parse(fs, args)
 
-	minLevel, err := logLevel(*level)
-	if err != nil {
-		return err
-	}
-	audit := newJSONEmitter(os.Stderr, minLevel)
 	// _ANB_DAEMON_CHILD marks the detached child re-exec'd by -D; it reads the
 	// master password from its stdin pipe (handed over by the parent) instead of
 	// prompting, since it has no controlling terminal.
 	if err := keystore.Harden(); err != nil {
-		audit("WARN_HARDEN", "cause", "process memory hardening incomplete")
+		fmt.Fprintln(os.Stderr, "warning: process memory hardening incomplete:", err)
 	}
 	isChild := os.Getenv("_ANB_DAEMON_CHILD") == "1"
 
 	d := bobDir(*dir)
-	if e := checkServiceDir(d, *workstationUID); e != nil {
-		return e
+	// Reject malformed policy before prompting, unwrapping or detaching.
+	// A daemon child revalidates the file independently on startup.
+	policy, err := authz.OpenOrDefault(filepath.Join(d, "authz.json"))
+	if err != nil {
+		return fmt.Errorf("authz.json: %w", err)
 	}
+	if policy.DefaultAllow {
+		// No authz.json. Fail closed by default — an unconfigured prod box
+		// must not silently grant every trusted-cert client every key. Allow
+		// it only when the operator explicitly opts in (dev / single-user local).
+		if !*allowAll && os.Getenv("ANB_BOB_ALLOW_ALL") != "1" {
+			return fmt.Errorf("no authz.json in %s — refusing to serve ALLOW-ALL.\n"+
+				"  Configure authorization: copy authz.json.example to authz.json and edit it,\n"+
+				"  or pass --insecure-allow-all (or set ANB_BOB_ALLOW_ALL=1) to run allow-all for local/dev.", d)
+		}
+	}
+
 	for _, f := range []string{"ca.crt", "server.crt", "server.key", "envelope.json"} {
 		if !exists(d, f) {
 			return fmt.Errorf("missing %s in %s — run `bob ca init` and `bob init` first", f, d)
@@ -356,7 +478,7 @@ func cmdServe(args []string) error {
 			}
 		case term.StdinIsTTY():
 			var err error
-			if password, err = term.BobPassword(); err != nil {
+			if password, err = term.ReadPassword("Bob master password: "); err != nil {
 				return err
 			}
 		default:
@@ -397,11 +519,14 @@ func cmdServe(args []string) error {
 		mks[envFile.Keys[i].ID] = k
 	}
 
-	stateLock, err := lockState(d)
-	if err != nil {
-		return err
+	// v2.5+: ALL bob log output is JSON (one event per line, ts in payload).
+	// Create the emitter before policy warnings and keystore setup so their warnings flow through it.
+	audit := newJSONEmitter(os.Stderr)
+
+	if policy.DefaultAllow {
+		audit("WARN_ALLOW_ALL", "msg", "no authz.json — running ALLOW-ALL by explicit opt-in (--insecure-allow-all); every authenticated client may access every key")
 	}
-	defer stateLock.Close()
+
 	store := keystore.New(func() { audit("AUTOLOCK", "msg", "master key auto-locked (idle TTL); restart serve to unlock") })
 	defer store.Zeroize()
 	if !store.HoldMulti(mks, envFile.Current, time.Duration(*ttl)*time.Second) {
@@ -416,23 +541,13 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	svc, err := access.New(d, store, audit)
-	if err != nil {
-		return err
-	}
-	tlsCfg.SessionTicketsDisabled = true
-	tlsCfg.VerifyConnection = svc.VerifyConnection
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go svc.Watch(ctx)
-	ln, err := server.ListenTLS(*addr, tlsCfg)
+	ln, err := tlsListen(*addr, tlsCfg)
 	if err != nil {
 		return err
 	}
 	defer ln.Close()
 
-	srv := server.Sessions(svc.Session, audit)
-	defer srv.LogHandshakeTotals()
+	srv := server.New(store, policy, audit)
 
 	// Clean shutdown: zeroize the key on signal.
 	sigc := make(chan os.Signal, 1)
@@ -447,7 +562,7 @@ func cmdServe(args []string) error {
 	audit("SERVING", "addr", *addr, "dir", d)
 	if err := srv.Serve(ln); err != nil {
 		// listener closed on shutdown is expected
-		if !errors.Is(err, net.ErrClosed) {
+		if !strings.Contains(err.Error(), "use of closed") {
 			return err
 		}
 	}

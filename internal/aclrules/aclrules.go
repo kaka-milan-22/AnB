@@ -2,7 +2,7 @@
 //
 // An allowlist file is plain text. Each non-empty, non-comment line is a
 // rule consisting of up to four tab-separated fields: a Go RE2 regex
-// (implicitly anchored), a comma-separated set of allowed env-var names,
+// (implicitly anchored), a CSV of NAME=canonical-key bindings or literal names,
 // an optional "#"-prefixed label for audit attribution, and an optional
 // comma-separated scope (surfaces the rule applies to: "cli" and/or "mcp").
 // A missing scope defaults to {"cli"}, so unscoped rules never apply to the
@@ -13,8 +13,7 @@
 //	shellescape(cmd) + " " + shellescape(arg1) + " " + ... + shellescape(argN)
 //
 // and tests it top-to-bottom against the rules' regexes. The first match
-// wins; the operator's --env names must be a subset of the matched rule's
-// allowed env set; no match means hard-deny.
+// wins. Vault bindings must match exactly. Literal-only rules allow subsets.
 package aclrules
 
 import (
@@ -26,6 +25,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/kaka-milan-22/AnB/v3/internal/keyname"
 )
 
 // shellSafe matches every char that does not need shell quoting.
@@ -59,8 +60,8 @@ var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // Rule is one parsed allowlist entry.
 type Rule struct {
 	Regex    *regexp.Regexp // implicitly anchored ^(?:...)$
-	EnvAllow []string       // env names allowed (empty -> no --env; order preserved from source)
-	EnvAny   bool           // env column was "*" -> any env name allowed
+	EnvAllow []string       // NAME=key bindings or literal-only names, in source order
+	EnvAny   bool           // "*" allows arbitrary literal env only
 	Label    string         // audit label from field 3 (empty if no label)
 	Scope    []string       // surfaces this rule applies to (field 4); defaults to {"cli"}
 	LineNo   int            // 1-based line number in source file
@@ -227,13 +228,25 @@ func parseEnvColumn(col string, lineNo int) ([]string, bool, error) {
 	}
 	parts := strings.Split(col, ",")
 	out := make([]string, 0, len(parts))
+	seen := make(map[string]bool)
+	bound := strings.Contains(col, "=")
 	for _, p := range parts {
-		name := strings.TrimSpace(p)
+		name, key, hasKey := strings.Cut(strings.TrimSpace(p), "=")
 		if name == "" {
 			return nil, false, fmt.Errorf("line %d: empty env name in csv %q", lineNo, col)
 		}
 		if !envNameRE.MatchString(name) {
 			return nil, false, fmt.Errorf("line %d: invalid env name %q (must match %s)", lineNo, name, envNameRE.String())
+		}
+		if seen[name] {
+			return nil, false, fmt.Errorf("line %d: duplicate env name %q", lineNo, name)
+		}
+		seen[name] = true
+		if bound {
+			if !hasKey || !keyname.Valid(key) {
+				return nil, false, fmt.Errorf("line %d: bind each env as NAME=key, or use a separate literal-only rule", lineNo)
+			}
+			name += "=" + keyname.Canonical(key)
 		}
 		out = append(out, name)
 	}
@@ -263,8 +276,7 @@ func Canonicalize(cmd string, args []string) string {
 }
 
 // Matches reports whether this rule allows the given canonical match
-// string and operator-supplied env-var name set. Both regex anchor
-// (compiled in at parse time) and env subset check must pass.
+// string and canonical env bindings (or literal-only names).
 func (r *Rule) Matches(matchStr string, envKeys []string) bool {
 	if !r.Regex.MatchString(matchStr) {
 		return false
@@ -361,10 +373,18 @@ func LiteralRule(cmd string, args []string, envKeys []string, label string) stri
 
 func (r *Rule) envAllowed(envKeys []string) bool {
 	if r.EnvAny {
+		for _, k := range envKeys {
+			if !envNameRE.MatchString(k) {
+				return false
+			}
+		}
 		return true
 	}
+	if len(r.EnvAllow) > 0 && strings.Contains(r.EnvAllow[0], "=") && len(envKeys) != len(r.EnvAllow) {
+		return false
+	}
 	if len(envKeys) == 0 {
-		return true // empty subset is always allowed
+		return true
 	}
 	if len(r.EnvAllow) == 0 {
 		return false // no env keys allowed, but operator passed some
@@ -377,6 +397,7 @@ func (r *Rule) envAllowed(envKeys []string) bool {
 		if _, ok := allowed[k]; !ok {
 			return false
 		}
+		delete(allowed, k)
 	}
 	return true
 }

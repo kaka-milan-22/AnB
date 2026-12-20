@@ -13,10 +13,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v5/internal/aclrules"
-	"github.com/kaka-milan-22/AnB/v5/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v5/internal/redact"
-	"github.com/kaka-milan-22/AnB/v5/internal/term"
+	"github.com/kaka-milan-22/AnB/v3/internal/aclrules"
+	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v3/internal/redact"
+	"github.com/kaka-milan-22/AnB/v3/internal/term"
 )
 
 // envEntry is one parsed --env flag: a POSIX env name and its (possibly
@@ -35,6 +35,7 @@ type envEntry struct {
 func parseEnvFlag(raw []string) ([]envEntry, map[string]struct{}, error) {
 	entries := make([]envEntry, 0, len(raw))
 	keys := make(map[string]struct{})
+	seen := make(map[string]bool)
 	for _, e := range raw {
 		idx := strings.IndexByte(e, '=')
 		if idx <= 0 {
@@ -44,6 +45,10 @@ func parseEnvFlag(raw []string) ([]envEntry, map[string]struct{}, error) {
 		if !envKeyRE.MatchString(name) {
 			return nil, nil, fmt.Errorf("--env: KEY must match %s", envKeyRE.String())
 		}
+		if seen[name] {
+			return nil, nil, fmt.Errorf("--env: duplicate name %q", name)
+		}
+		seen[name] = true
 		if val == "" {
 			return nil, nil, fmt.Errorf("--env %q: VALUE may not be empty (use unset env, or set a literal placeholder like <agent-vault:k>)", name)
 		}
@@ -65,7 +70,32 @@ func parseEnvFlag(raw []string) ([]envEntry, map[string]struct{}, error) {
 	return entries, keys, nil
 }
 
-// mergeEnv builds the env slice for syscall.Exec. resolved entries (the
+// execBindings produces only policy metadata, never literal values. A vault
+// rule approves whole-value references, so callers cannot change a destination
+// inside a DSN or supply a second placeholder or a literal config override.
+func execBindings(entries []envEntry) ([]string, error) {
+	bindings := make([]string, 0, len(entries))
+	var literals, secrets bool
+	for _, e := range entries {
+		if !strings.Contains(e.Value, "<agent-vault:") {
+			literals = true
+			bindings = append(bindings, e.Name)
+			continue
+		}
+		keys := redact.ExtractPlaceholders(e.Value)
+		if len(keys) != 1 || !redact.IsValidPlaceholder(e.Value) {
+			return nil, fmt.Errorf("--env %s: exec requires a single whole-value <agent-vault:KEY>", e.Name)
+		}
+		secrets = true
+		bindings = append(bindings, e.Name+"="+keys[0])
+	}
+	if literals && secrets {
+		return nil, errors.New("alice exec: cannot mix literal env values and vault bindings")
+	}
+	return bindings, nil
+}
+
+// mergeEnv is for the interactive shell only. Resolved entries (the
 // --env values with placeholders restored) come first; parent entries
 // (from os.Environ()) follow, EXCEPT any whose name appears in
 // overridden. Explicit dedup avoids relying on execve(2)'s
@@ -140,7 +170,7 @@ func cmdExec(args []string) error {
 	fs := newFS("exec")
 	dir := dirFlag(fs)
 	var envs envFlagValue
-	fs.Var(&envs, "env", "KEY=VALUE for the child; VALUE may contain <agent-vault:key> placeholders (repeatable)")
+	fs.Var(&envs, "env", "NAME=<agent-vault:key> for the child, or literal-only NAME=value (repeatable)")
 	reasonFlag := fs.String("reason", "", `audit-only "why" string; logged in Bob's ALLOW line. If unset, a matched allowlist entry's label (if any) is used as "[label]".`)
 	showMatchString := fs.Bool("show-match-string", false,
 		"print the canonical match string used by exec-allowlist.rules and exit (no execution)")
@@ -162,8 +192,7 @@ func cmdExec(args []string) error {
 		return err
 	}
 
-	// Allowlist gate (v3.0+). cmd + args after "--" plus the SET of --env
-	// KEY names are matched against ~/.anb/alice/exec-allowlist.rules.
+	// Match argv and canonical bindings against exec-allowlist.rules.
 	// Default-deny: missing file → init hint; no match → copy-paste-ready
 	// rule line in the error. Runs BEFORE vault lookup / Bob round-trip — a
 	// denied invocation never opens an mTLS connection.
@@ -175,6 +204,10 @@ func cmdExec(args []string) error {
 		return nil
 	}
 
+	bindings, err := execBindings(parsed)
+	if err != nil {
+		return err
+	}
 	envNames := make([]string, 0, len(parsed))
 	for _, p := range parsed {
 		envNames = append(envNames, p.Name)
@@ -223,14 +256,14 @@ func cmdExec(args []string) error {
 
 	var matched *aclrules.Rule
 	for i := range rules {
-		if rules[i].Matches(matchStr, envNames) {
+		if rules[i].Matches(matchStr, bindings) {
 			matched = &rules[i]
 			break
 		}
 	}
 
 	if matched == nil {
-		denyMsg := buildDenyMsgV3(rulesPath, cmdName, childArgs, envNames)
+		denyMsg := buildDenyMsgV3(rulesPath, cmdName, childArgs, bindings)
 
 		// TTY-only convenience: offer to append the entry now. Non-TTY
 		// callers (agents, pipes) get the hard-deny exactly as before.
@@ -244,7 +277,7 @@ func cmdExec(args []string) error {
 		if *surfaceFlag == "cli" && term.StdinIsTTY() && term.IsTTY(os.Stderr) {
 			fmt.Fprintln(os.Stderr, denyMsg)
 			if confirmAppend(os.Stdin, os.Stderr) {
-				line := aclrules.LiteralRule(cmdName, childArgs, envNames,
+				line := aclrules.LiteralRule(cmdName, childArgs, bindings,
 					"auto-blessed "+timeNowRFC3339())
 				if err := appendRuleLine(rulesPath, line); err != nil {
 					return fmt.Errorf("append rule: %w", err)
@@ -303,7 +336,6 @@ func cmdExec(args []string) error {
 	}
 
 	resolved := make([]string, 0, len(parsed))
-	overridden := make(map[string]struct{}, len(parsed))
 	for _, e := range parsed {
 		rr := redact.Restore(e.Value, func(k string) (string, bool) {
 			pt, ok := plaintexts[k]
@@ -313,10 +345,7 @@ func cmdExec(args []string) error {
 			return fmt.Errorf("--env %s: unresolved placeholders %v", e.Name, rr.Missing)
 		}
 		resolved = append(resolved, e.Name+"="+rr.Content)
-		overridden[e.Name] = struct{}{}
 	}
-
-	merged := mergeEnv(resolved, overridden, os.Environ())
 
 	cmdPath, err := exec.LookPath(cmdName)
 	if err != nil {
@@ -325,7 +354,8 @@ func cmdExec(args []string) error {
 
 	fmt.Fprintln(os.Stderr, formatAuditLine(cmdPath, envNames, matched))
 
-	return syscall.Exec(cmdPath, childArgv, merged)
+	// Inherited proxy, loader and tool config can redirect an approved secret.
+	return syscall.Exec(cmdPath, childArgv, resolved)
 }
 
 // confirmAppend prints a "type 'yes' to confirm" prompt to out and reads
@@ -398,6 +428,7 @@ func appendRuleLine(path, line string) error {
 	if st.Size() == 0 {
 		header := `# AnB exec-allowlist rules. One rule per line:
 #   <regex>\t<env-csv>\t#<label>\t<scope-csv>
+# Bind vault keys as NAME=key. Bare names and * allow literals only.
 # Fields after the first are optional. Implicit ^...$ anchor.
 # scope = cli (default) and/or mcp; omitted means cli-only, so agents
 # (the mcp surface) never see the rule. Add "mcp" to expose it to agents.
@@ -424,8 +455,8 @@ func buildDenyMsgV3(rulesPath, cmd string, args, envNames []string) string {
 		"  cmd:  %s\n"+
 		"  args: %s\n"+
 		"  env:  %s\n\n"+
-		"To allow exactly this invocation, append to %s:\n\n"+
+		"To approve these arguments and bindings, append to %s:\n\n"+
 		"  %s\n\n"+
-		"(This is a fully-escaped LITERAL regex. Edit by hand to add wildcards.)",
+		"(Bare names allow any literal value. NAME=key binds a whole vault reference.)",
 		cmd, argsRender, envRender, rulesPath, suggestion)
 }

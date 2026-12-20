@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/kaka-milan-22/AnB/v5/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v5/internal/redact"
+	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v3/internal/redact"
 )
 
 // cmdShell — spawn an interactive sub-shell with --env values injected.

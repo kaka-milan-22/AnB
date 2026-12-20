@@ -14,8 +14,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/kaka-milan-22/AnB/v5/internal/keyname"
-	"github.com/kaka-milan-22/AnB/v5/internal/statefile"
+	"github.com/kaka-milan-22/AnB/v3/internal/keyname"
+	"github.com/kaka-milan-22/AnB/v3/internal/statefile"
 )
 
 const Version = 1
@@ -92,19 +92,16 @@ func (s *Store) VaultExists() bool {
 
 // Load reads vault.json, or returns an empty vault if none exists.
 func (s *Store) Load() (*Vault, error) {
-	v, err := s.LoadExisting()
+	v, err := s.LoadRequired()
 	if os.IsNotExist(err) {
 		return &Vault{Version: Version, Secrets: map[string]SecretEntry{}}, nil
-	}
-	if err == nil && v.Secrets == nil {
-		v.Secrets = map[string]SecretEntry{}
 	}
 	return v, err
 }
 
-// LoadExisting reads one snapshot without synthesizing a missing vault or map.
-// A lookup can only establish absence in an existing, readable vault.
-func (s *Store) LoadExisting() (*Vault, error) {
+// LoadRequired reads one snapshot without treating missing state as an
+// initialized empty vault. Output filters must never silently lose coverage.
+func (s *Store) LoadRequired() (*Vault, error) {
 	b, err := os.ReadFile(s.VaultPath())
 	if err != nil {
 		return nil, err
@@ -112,6 +109,9 @@ func (s *Store) LoadExisting() (*Vault, error) {
 	var v Vault
 	if err := json.Unmarshal(b, &v); err != nil {
 		return nil, err
+	}
+	if v.Version != Version || v.Secrets == nil {
+		return nil, errors.New("invalid vault version or secrets map")
 	}
 	v.revision = sha256.Sum256(b)
 	return &v, nil
@@ -139,6 +139,9 @@ func (s *Store) Save(v *Vault) error {
 		return errors.New("vault changed concurrently; retry the operation")
 	}
 	v.Version = Version
+	if v.Secrets == nil {
+		v.Secrets = map[string]SecretEntry{}
+	}
 	data := mustJSON(v)
 	if err := s.writeAtomic(s.VaultPath(), data, 0600); err != nil {
 		return err

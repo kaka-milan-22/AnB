@@ -65,9 +65,18 @@ func MigrateLegacy(dir string) error {
 	var sb strings.Builder
 	sb.WriteString("# AnB exec-allowlist rules (migrated from v2.x exec-allowlist.json).\n")
 	sb.WriteString("# Original kept as exec-allowlist.json.bak.\n")
+	sb.WriteString("# Imported names allow literals only. Bind secrets explicitly with NAME=key.\n")
 	sb.WriteString("# One rule per line: <regex>\\t<env-csv>\\t#<label>. Implicit ^...$ anchor.\n")
 	sb.WriteString("\n")
 	for _, e := range legacy.Allow {
+		for _, name := range e.Env {
+			if !envNameRE.MatchString(name) {
+				return logAndReturn(errors.New("invalid legacy env name"))
+			}
+		}
+		if strings.ContainsAny(e.Label, "\t\r\n") {
+			return logAndReturn(errors.New("invalid legacy label"))
+		}
 		label := e.Label
 		if label == "" {
 			label = "migrated"

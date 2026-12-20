@@ -1,22 +1,17 @@
 // Package ca is AnB's self-contained private CA — the trust root for the
 // mutual-TLS channel between Alice and Bob. There is no public CA in the loop:
 // Bob mints its own CA (`bob ca init`), issues its server cert, and signs each
-// Alice's client cert (`bob sign-operator`). Both ends trust only this CA, and a
+// Alice's client cert (`bob sign-csr`). Both ends trust only this CA, and a
 // client cert's CommonName is the identity Bob authorizes against.
 //
-// Only explicitly enrolled operator leaves may use P-256.
+// All CA and endpoint keys use ML-DSA-65.
 package ca
 
 import (
-	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/asn1"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -278,38 +273,4 @@ func CheckCertificate(cert *x509.Certificate) error {
 		return fmt.Errorf("certificate %q must use ML-DSA-65 for its public key and signature", cert.Subject.CommonName)
 	}
 	return nil
-}
-
-// SignOperator is separate from the ML-DSA-only enrollment path. The registrar
-// must verify the SPKI from the physical enrollment ceremony out of band.
-func (c *CA) SignOperator(data []byte, expected [32]byte, ttl time.Duration) ([]byte, error) {
-	b, rest := pem.Decode(data)
-	if b == nil || b.Type != pemCSR || len(rest) != 0 {
-		return nil, errors.New("expected one operator CSR")
-	}
-	csr, e := x509.ParseCertificateRequest(b.Bytes)
-	if e != nil || csr.CheckSignature() != nil || csr.Subject.CommonName == "" || csr.SignatureAlgorithm != x509.ECDSAWithSHA256 || sha256.Sum256(csr.RawSubjectPublicKeyInfo) != expected {
-		return nil, errors.New("operator CSR proof or pin mismatch")
-	}
-	pk, ok := csr.PublicKey.(*ecdsa.PublicKey)
-	if !ok || pk.Curve != elliptic.P256() {
-		return nil, errors.New("expected P-256")
-	}
-	der, e := c.sign(csr.Subject.CommonName, nil, pk, x509.ExtKeyUsageClientAuth, ttl, []pkix.Extension{{Id: operatorOID, Value: operatorDER}})
-	if e != nil {
-		return nil, e
-	}
-	return encode(pemCert, der), nil
-}
-
-// Dedicated certificate purpose. A legacy P-256 leaf cannot be re-pinned.
-var operatorOID = asn1.ObjectIdentifier{2, 25, 0x7d2cba5a, 0x4b8d4e9b}
-var operatorDER = []byte{0x02, 0x02, 0x01, 0x91} // DER INTEGER 401
-func OperatorLeaf(c *x509.Certificate) bool {
-	for _, ext := range c.Extensions {
-		if ext.Id.Equal(operatorOID) {
-			return bytes.Equal(ext.Value, operatorDER)
-		}
-	}
-	return false
 }

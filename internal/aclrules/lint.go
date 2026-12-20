@@ -32,6 +32,7 @@ var lintChecks = []lintCheck{
 	lintTrivialMatch,
 	lintScriptHost,
 	lintEnvWildcard,
+	lintLiteralEnv,
 	lintUnescapedDot,
 	lintNoLabel,
 }
@@ -171,6 +172,20 @@ func lintScriptHost(r Rule) *Finding {
 	return nil
 }
 
+func lintLiteralEnv(r Rule) *Finding {
+	if len(r.EnvAllow) == 0 || strings.Contains(r.EnvAllow[0], "=") {
+		return nil
+	}
+	return &Finding{
+		ID:       "literal-env",
+		Severity: SeverityInfo,
+		LineNo:   r.LineNo,
+		Rule:     r.Raw,
+		Message:  "bare env names allow literal values only",
+		Hint:     "for vault access, review the command and bind every env as NAME=key",
+	}
+}
+
 func lintEnvWildcard(r Rule) *Finding {
 	if !r.EnvAny {
 		return nil
@@ -180,8 +195,8 @@ func lintEnvWildcard(r Rule) *Finding {
 		Severity: SeverityWarning,
 		LineNo:   r.LineNo,
 		Rule:     r.Raw,
-		Message:  "env column is '*' — any env-var name accepted",
-		Hint:     "list specific env names (e.g. AUTH_TOKEN) unless the binary truly needs unrestricted env. '*' is safe only for binaries that don't leak env content via output",
+		Message:  "env column is '*' — any literal env-var name accepted",
+		Hint:     "list specific literal names. For vault access bind NAME=key in a separate rule",
 	}
 }
 

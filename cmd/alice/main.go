@@ -16,17 +16,17 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/kaka-milan-22/AnB/v5/internal/aclrules"
-	"github.com/kaka-milan-22/AnB/v5/internal/client"
-	"github.com/kaka-milan-22/AnB/v5/internal/crypto"
-	"github.com/kaka-milan-22/AnB/v5/internal/localvault"
-	"github.com/kaka-milan-22/AnB/v5/internal/term"
-	"github.com/kaka-milan-22/AnB/v5/internal/version"
+	"github.com/kaka-milan-22/AnB/v3/internal/aclrules"
+	"github.com/kaka-milan-22/AnB/v3/internal/client"
+	"github.com/kaka-milan-22/AnB/v3/internal/crypto"
+	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v3/internal/term"
+	"github.com/kaka-milan-22/AnB/v3/internal/version"
 )
 
 var envKeyRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-func legacyMain() {
+func main() {
 	if len(os.Args) < 2 {
 		usage()
 	}
@@ -108,13 +108,13 @@ func usage() {
 	fmt.Fprintf(w, row, "-V, --version", "print version and exit")
 
 	fmt.Fprint(w, "\nCommands:\n")
-	fmt.Fprintf(w, row, "read <file>", "Read a file with secrets redacted (safe for agents)")
-	fmt.Fprintf(w, row, "redact", "Redact stdin → stdout (replace secret values with placeholders; safe for agents)")
+	fmt.Fprintf(w, row, "read <file>", "Mask vault values and suspected tokens (best effort, requires vault)")
+	fmt.Fprintf(w, row, "redact", "Filter stdin → stdout (best effort, requires vault)")
 	fmt.Fprintf(w, row, "write [options] <file>", "Human-only: restore placeholders from --content or terminal input (Ctrl-D)")
 	fmt.Fprintf(w, row, "has <keys...>", "Check if secrets exist in the vault (safe for agents)")
 	fmt.Fprintf(w, row, "list [-ns NAME | -a] [-l] [--json] [glob]", "List secret key names; -l adds length/strength/master-key columns; glob filters (safe)")
 	fmt.Fprintf(w, row, "status [--json]", "Show enrollment and Bob reachability/unlock state (safe for agents)")
-	fmt.Fprintf(w, row, "exec [--env KEY=V]... -- <cmd>", "Agent-safe: inject placeholders into an allowlisted child")
+	fmt.Fprintf(w, row, "exec [--env KEY=V]... -- <cmd>", "Run an allowlisted child with only approved env bindings")
 	fmt.Fprintf(w, row, "set [options] <key>", "Store a secret (safe; non-TTY needs --from-env/--stdin/--generate)")
 	fmt.Fprintf(w, row, "get [options] <key>", "Agent-safe metadata (--json optional). Human-only: --reveal")
 	fmt.Fprintf(w, row, "desc <key> [text] [--clear]", "Show/set/clear a secret's description (local metadata only)")
@@ -207,10 +207,9 @@ func requireTTY(cmd string) {
 
 // A PTY can satisfy these checks. They prevent accidental non-interactive
 // exports without authenticating the person controlling the terminal.
-func exportTTY() bool { return term.StdinIsTTY() && term.StdoutIsTTY() && term.IsTTY(os.Stderr) }
 func requireExportTTY(cmd string) {
 	requireTTY(cmd)
-	if !exportTTY() {
+	if !term.StdoutIsTTY() || !term.IsTTY(os.Stderr) {
 		fmt.Fprintf(os.Stderr, "✗ %s is Human-only: stdout and stderr must be interactive terminals (TTY).\n", cmd)
 		os.Exit(1)
 	}
@@ -221,9 +220,9 @@ func requireExportTTY(cmd string) {
 // Opportunistic v2.6 migration: any rewrapped entries are written back to
 // vault.json before returning (best-effort; failures don't block the caller).
 func decryptAllValues(s *localvault.Store) (map[string]string, error) {
-	v, err := s.Load()
+	v, err := s.LoadRequired()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("redaction requires an initialized, readable vault: %w", err)
 	}
 	if len(v.Secrets) == 0 {
 		return map[string]string{}, nil

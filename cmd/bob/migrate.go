@@ -5,8 +5,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v5/internal/crypto"
-	"github.com/kaka-milan-22/AnB/v5/internal/localvault"
+	"github.com/kaka-milan-22/AnB/v3/internal/crypto"
+	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
 )
 
 // cmdMigrateAAD re-seals every vault entry so its ciphertext is bound to its
@@ -26,7 +26,7 @@ func cmdMigrateAAD(args []string) error {
 	parse(fs, args)
 
 	d := bobDir(*dir)
-	envFile, pass, err := loadAndUnwrapEnvelope(d)
+	envFile, pass, err := loadAndUnwrapEnvelope(d, "Bob master password: ")
 	if err != nil {
 		return err
 	}

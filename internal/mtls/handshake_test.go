@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kaka-milan-22/AnB/v5/internal/ca"
-	"github.com/kaka-milan-22/AnB/v5/internal/mtls"
+	"github.com/kaka-milan-22/AnB/v3/internal/ca"
+	"github.com/kaka-milan-22/AnB/v3/internal/mtls"
 )
 
 type handshakeResult struct {
