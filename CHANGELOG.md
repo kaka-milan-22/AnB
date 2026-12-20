@@ -1,5 +1,28 @@
 # Changelog
 
+## v3.7.1 — Authorization, redaction and password isolation
+
+**Breaking changes for automation.** Update Alice, Bob and the recovery
+scripts together. Validate policies and test each approved command with
+the new binaries before switching over.
+
+* Run the new `alice allowlist-check` against candidate rules. To inject a
+  vault key, change a bare env name such as `GH_TOKEN` to `GH_TOKEN=gh-pat`.
+  Bare names and `*` allow literals only. Secret rules require the complete
+  binding set and a single whole placeholder per value. Use a vaulted DSN
+  for composite credentials. The child receives only explicit env entries.
+  It no longer inherits `HOME`, `PATH` or proxy settings.
+* Run `bob check-authz --dir DIR` before restart. Both serve and restore
+  reject missing rules objects, blank identities, null arrays, null elements
+  and invalid prefixes. Use `[]` for an identity with no access.
+* `alice read`, `redact` and `scan` require a readable initialized vault.
+  They mask mixed JSON fields and multiline PEM blocks, preserve existing
+  placeholders and report original line numbers in `scan`. When overlapping
+  matches cannot be restored reliably, `write` refuses to overwrite the file.
+  Detection of unvaulted values remains best effort.
+* Bob prompts directly for interactive rotation. The rotation and restore
+  scripts restrict a supplied password to the Bob command that requires it.
+
 ## v3.7.0 — Human-only plaintext exports
 
 **Breaking change for CLI callers.** Alice now requires interactive terminals

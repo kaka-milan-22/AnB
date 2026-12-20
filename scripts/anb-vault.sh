@@ -53,7 +53,10 @@
 # NOTE: file names with spaces inside the state dir are unsupported (AnB never
 #       creates any). Retention sorts by the timestamp embedded in the name.
 
+set +ax
 set -eo pipefail
+# Only the restart command needs the automation password.
+export -n ANB_BOB_PASSWORD
 umask 077
 
 TOOL="anb-vault 1.0"
@@ -464,10 +467,7 @@ validate_restore_state() {
     need_cmd bob
     bob_key_versions "$stage" >/dev/null || die "invalid Bob master-key envelope"
     if [ -f "$stage/authz.json" ]; then
-      jq -e 'type == "object" and
-        ((.rules // {}) | type == "object" and all(.[]; . == null or (type == "array" and all(.[]; type == "string")))) and
-        ((.rate_limits // {}) | type == "object" and all(.[]; type == "number" and . > 0 and floor == .))' \
-        "$stage/authz.json" >/dev/null 2>&1 || die "invalid Bob authorization policy"
+      bob check-authz --dir "$stage" || die "invalid Bob authorization policy"
     elif [ "${ANB_BOB_ALLOW_ALL:-0}" != 1 ]; then
       die "Bob archive lacks authz.json"
     fi
@@ -578,7 +578,12 @@ bob_start() {
   local dir="$1" addr="$2" i
   shift 2
   info "restarting Bob in $dir on $addr"
-  bob serve -D --dir "$dir" --addr "$addr" "$@" || return 1
+  if [ -n "${ANB_BOB_PASSWORD:-}" ]; then
+    ANB_BOB_PASSWORD="$ANB_BOB_PASSWORD" bob serve -D --dir "$dir" --addr "$addr" "$@" || return 1
+    unset ANB_BOB_PASSWORD
+  else
+    bob serve -D --dir "$dir" --addr "$addr" "$@" || return 1
+  fi
 
   for ((i=0; i<50; i++)); do
     if bob_running_pid "$dir" >/dev/null; then

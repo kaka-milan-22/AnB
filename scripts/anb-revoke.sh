@@ -4,7 +4,10 @@
 # a TTY). For each remaining vault run alice rekey and alice rekey-status.
 # Usage: scripts/anb-revoke.sh [--bob-dir DIR] [--alice-dir DIR] [--yes] -- RESTART_COMMAND [ARG ...]
 
+set +ax
 set -euo pipefail
+# Strip the export flag before any subprocess, including preflight helpers.
+export -n ANB_BOB_PASSWORD
 
 restart=()
 BOB_DIR="${ANB_BOB_DIR:-$HOME/.anb/bob}"
@@ -43,17 +46,6 @@ log() { echo "→ $*" >&2; }
 command -v "${restart[0]}" >/dev/null || die "restart command not found: ${restart[0]}"
 [ -f "$BOB_DIR/envelope.json" ] || die "no envelope.json in $BOB_DIR — is this the right --bob-dir?"
 
-# Master password: env if set (automation), else prompt once and hold it.
-if [ -z "${ANB_BOB_PASSWORD:-}" ]; then
-  [ -t 0 ] || die "no TTY and \$ANB_BOB_PASSWORD unset — can't get the master password"
-  printf 'Master password: ' >&2
-  read -rs ANB_BOB_PASSWORD; echo >&2
-  [ -n "$ANB_BOB_PASSWORD" ] || die "empty password"
-fi
-export ANB_BOB_PASSWORD
-# Best-effort scrub on exit.
-trap 'unset ANB_BOB_PASSWORD 2>/dev/null || true' EXIT
-
 # Parse `bob list-keys`: ID is column 1; the current row carries a "←".
 current_kid() { bob_ list-keys | awk 'NR>1 && /←/ {print $1; exit}'; }
 OLD_KID="$(current_kid || true)"
@@ -81,7 +73,7 @@ fi
 # --- daemon restart helper ---------------------------------------------------
 restart_daemon() {
   # The service manager owns the daemon options and its unlock mechanism.
-  (unset ANB_BOB_PASSWORD; "${restart[@]}") || die "service restart failed after rotation; old keys retained"
+  "${restart[@]}" || die "service restart failed after rotation; old keys retained"
   for _ in $(seq 1 50); do
     if alice_ status 2>/dev/null | grep -Eq '^Bob status: unlocked( \(idle TTL [0-9]+s\))?$'; then return 0; fi
     sleep 0.2
@@ -91,7 +83,13 @@ restart_daemon() {
 
 # --- 1. rotate ---------------------------------------------------------------
 log "1/4 rotate-master-key (adding a fresh current K)"
-bob_ rotate-master-key >/dev/null || die "rotate-master-key failed (wrong password?) — envelope unchanged"
+if [ -n "${ANB_BOB_PASSWORD:-}" ]; then
+  ANB_BOB_PASSWORD="$ANB_BOB_PASSWORD" "$BOB_BIN" rotate-master-key >/dev/null || die "rotate-master-key failed"
+  unset ANB_BOB_PASSWORD
+else
+  # Let Bob read the password directly from the terminal.
+  bob_ rotate-master-key >/dev/null || die "rotate-master-key failed"
+fi
 NEW_KID="$(current_kid || true)"
 [ -n "$NEW_KID" ] && [ "$NEW_KID" != "$OLD_KID" ] || die "rotation did not advance the current K id"
 log "    new current master key: K_$NEW_KID"

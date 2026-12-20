@@ -12,6 +12,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -57,6 +58,8 @@ func main() {
 		err = cmdSignCSR(os.Args[2:])
 	case "serve":
 		err = cmdServe(os.Args[2:])
+	case "check-authz":
+		err = cmdCheckAuthz(os.Args[2:])
 	case "rotate-master-password":
 		err = cmdRotateMasterPassword(os.Args[2:])
 	case "rotate-master-key":
@@ -96,6 +99,7 @@ func usage() {
 	fmt.Fprintf(w, row, "init [options]", "Generate + wrap the master key, mint the server cert")
 	fmt.Fprintf(w, row, "sign-csr [options] <csr.pem>", "Sign an Alice CSR → client certificate")
 	fmt.Fprintf(w, row, "serve [options]", "Unlock the master key and run the mTLS oracle (-D to daemonize)")
+	fmt.Fprintf(w, row, "check-authz [--dir DIR]", "Validate authz.json without unlocking Bob")
 	fmt.Fprintf(w, row, "rotate-master-password", "New password + new K (lazy rewrap). --keep-key keeps the old behavior (password only).")
 	fmt.Fprintf(w, row, "rotate-master-key", "Add a fresh K under the same password; --finalize <id> retires an old K.")
 	fmt.Fprintf(w, row, "list-keys", "Show K versions in envelope.json (no password needed).")
@@ -131,6 +135,22 @@ func readFile(dir, name string) ([]byte, error) { return os.ReadFile(filepath.Jo
 func exists(dir, name string) bool {
 	_, err := os.Stat(filepath.Join(dir, name))
 	return err == nil
+}
+
+func cmdCheckAuthz(args []string) error {
+	fs := newFlags("check-authz")
+	dir := fs.String("dir", "", "state dir")
+	if len(parse(fs, args)) != 0 {
+		return errors.New("usage: bob check-authz [--dir DIR]")
+	}
+	p, err := authz.OpenOrDefault(filepath.Join(bobDir(*dir), "authz.json"))
+	if err != nil {
+		return fmt.Errorf("authz.json: %w", err)
+	}
+	if p.DefaultAllow {
+		return errors.New("missing authz.json")
+	}
+	return nil
 }
 
 // --- bob ca init ---
@@ -403,6 +423,23 @@ func cmdServe(args []string) error {
 	isChild := os.Getenv("_ANB_DAEMON_CHILD") == "1"
 
 	d := bobDir(*dir)
+	// Reject malformed policy before prompting, unwrapping or detaching.
+	// A daemon child revalidates the file independently on startup.
+	policy, err := authz.OpenOrDefault(filepath.Join(d, "authz.json"))
+	if err != nil {
+		return fmt.Errorf("authz.json: %w", err)
+	}
+	if policy.DefaultAllow {
+		// No authz.json. Fail closed by default — an unconfigured prod box
+		// must not silently grant every trusted-cert client every key. Allow
+		// it only when the operator explicitly opts in (dev / single-user local).
+		if !*allowAll && os.Getenv("ANB_BOB_ALLOW_ALL") != "1" {
+			return fmt.Errorf("no authz.json in %s — refusing to serve ALLOW-ALL.\n"+
+				"  Configure authorization: copy authz.json.example to authz.json and edit it,\n"+
+				"  or pass --insecure-allow-all (or set ANB_BOB_ALLOW_ALL=1) to run allow-all for local/dev.", d)
+		}
+	}
+
 	for _, f := range []string{"ca.crt", "server.crt", "server.key", "envelope.json"} {
 		if !exists(d, f) {
 			return fmt.Errorf("missing %s in %s — run `bob ca init` and `bob init` first", f, d)
@@ -483,22 +520,10 @@ func cmdServe(args []string) error {
 	}
 
 	// v2.5+: ALL bob log output is JSON (one event per line, ts in payload).
-	// Create the emitter before authz/keystore so their warnings flow through it.
+	// Create the emitter before policy warnings and keystore setup so their warnings flow through it.
 	audit := newJSONEmitter(os.Stderr)
 
-	policy, err := authz.OpenOrDefault(filepath.Join(d, "authz.json"))
-	if err != nil {
-		return fmt.Errorf("authz.json: %w", err)
-	}
 	if policy.DefaultAllow {
-		// No authz.json. Fail closed by default — an unconfigured prod box
-		// must not silently grant every trusted-cert client every key. Allow
-		// it only when the operator explicitly opts in (dev / single-user local).
-		if !*allowAll && os.Getenv("ANB_BOB_ALLOW_ALL") != "1" {
-			return fmt.Errorf("no authz.json in %s — refusing to serve ALLOW-ALL.\n"+
-				"  Configure authorization: copy authz.json.example to authz.json and edit it,\n"+
-				"  or pass --insecure-allow-all (or set ANB_BOB_ALLOW_ALL=1) to run allow-all for local/dev.", d)
-		}
 		audit("WARN_ALLOW_ALL", "msg", "no authz.json — running ALLOW-ALL by explicit opt-in (--insecure-allow-all); every authenticated client may access every key")
 	}
 

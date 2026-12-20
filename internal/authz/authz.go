@@ -25,7 +25,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/kaka-milan-22/AnB/v3/internal/keyname"
 )
@@ -42,6 +44,14 @@ type Policy struct {
 	DefaultAllow bool `json:"-"`
 }
 
+// A prefix may end in '-' or cover an entire explicit namespace ("stage.").
+// Only "*" can span namespaces. An empty bare prefix is never intentional.
+var validPrefix = regexp.MustCompile(`^(?:\*|[a-z0-9][a-z0-9-]*|` + keyname.Component + `\.(?:[a-z0-9][a-z0-9-]*)?)$`)
+
+func validIdentity(id string) bool {
+	return id != "" && strings.TrimSpace(id) == id && strings.IndexFunc(id, unicode.IsControl) == -1
+}
+
 // OpenOrDefault loads policy from path, or returns an allow-all policy if the
 // file does not exist. A malformed file is a hard error (fail closed).
 func OpenOrDefault(path string) (*Policy, error) {
@@ -56,7 +66,23 @@ func OpenOrDefault(path string) (*Policy, error) {
 	if err := json.Unmarshal(b, &p); err != nil {
 		return nil, err
 	}
+	if p.Rules == nil {
+		return nil, errors.New("authz: rules must be an object (use {} to deny all)")
+	}
+	for id, prefixes := range p.Rules {
+		if !validIdentity(id) || prefixes == nil {
+			return nil, fmt.Errorf("authz: rules[%q] requires a valid identity and a prefix array", id)
+		}
+		for i, pre := range prefixes {
+			if !validPrefix.MatchString(pre) {
+				return nil, fmt.Errorf("authz: rules[%q][%d]: invalid key prefix", id, i)
+			}
+		}
+	}
 	for id, n := range p.RateLimits {
+		if !validIdentity(id) {
+			return nil, fmt.Errorf("authz: invalid rate_limits identity %q", id)
+		}
 		if n <= 0 {
 			return nil, fmt.Errorf("authz: rate_limits[%q] = %d; must be positive", id, n)
 		}
@@ -82,11 +108,14 @@ func (p *Policy) Allowed(identity, key string) bool {
 		return true
 	}
 	prefixes, ok := p.Rules[identity]
-	if !ok {
+	if !ok || !validIdentity(identity) {
 		return false
 	}
 	namespace, short := keyname.Split(key)
 	for _, pre := range prefixes {
+		if pre == "" {
+			continue // guard even policies constructed without OpenOrDefault
+		}
 		if pre == "*" {
 			return true
 		}

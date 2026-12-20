@@ -19,7 +19,7 @@ Check that it will not echo credentials. Bob authorizes requests by identity.
 | `alice get KEY [--json]` | Show a secret's **metadata** (no value): desc, set + last-updated time, master-key version, exact length, strength estimate (`⚠ weak` flagged). `--json` for machine parsing. |
 | `alice audit [--strict] [--ignore G,…]` | Local hygiene scan over stored metadata (no values): flags weak secrets, entries lagging the newest master-key version, and entries missing metadata. `--strict` exits non-zero on any finding (CI); `--ignore` drops matching globs (e.g. `'*user*'`). |
 | `alice status` | Check bob is reachable + unlocked. |
-| `alice read FILE` | Read a file with secrets masked to placeholders. |
+| `alice read FILE` | Mask exact values and suspected tokens in authorized files. Detection is best effort. Prefer `scan` for unfamiliar formats. |
 | `alice scan FILE [--json]` | Audit a file for vaulted + suspected-unvaulted secrets (output is redacted — line numbers + key names, no values). |
 
 **Inject into an allowlisted child**
@@ -69,13 +69,17 @@ alice exec --env ENCIPHERR_KEY='<agent-vault:encipherr-key>' -- "$EC" encrypt fi
 alice exec --env ENCIPHERR_KEY='<agent-vault:encipherr-key>' -- "$EC" decrypt file data.enc -o data.txt
 ```
 
-- The operator blesses an allowlist rule for that absolute path once
-  (default-deny); `--show-match-string` prints the exact pattern to add.
+- The operator approves the exact argv and binds `ENCIPHERR_KEY=encipherr-key`
+  in the env column. Bare names and `*` allow literals only. The child
+  gets only explicit env entries. Each secret requires one whole placeholder.
+  Never mix literals and vault references or repeat env names.
 - Store the key once (human, or non-TTY via `--stdin`):
   `encipherr genkey | alice set encipherr-key --stdin`.
 - Only use trusted tools and arguments that keep the key out of their output.
 
 ## Important notes
+
+- `read`, `redact` and `scan` require a readable, initialized vault. Report missing or unreadable state to the operator. Never initialize a replacement to bypass a refusal.
 
 - **`set` non-TTY needs a value source**: one of `--from-env`, `--stdin`, `--generate`. Without it (and no TTY) it errors — you can't be prompted for a value.
 - **`rm`/`import` need `--yes`** when non-interactive (fail-closed otherwise).

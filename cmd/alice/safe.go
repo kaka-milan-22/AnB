@@ -20,7 +20,7 @@ import (
 
 var unvaultedMarker = regexp.MustCompile(`<agent-vault:UNVAULTED:sha256:[a-f0-9]{8,16}>`)
 
-// read <file> — print the file with secrets redacted (safe for agents).
+// read <file> — mask exact vault matches and suspected tokens.
 func cmdRead(args []string) error {
 	fs := newFS("read")
 	dir := dirFlag(fs)
@@ -32,23 +32,20 @@ func cmdRead(args []string) error {
 	if err != nil {
 		return fmt.Errorf("file not found: %s", pos[0])
 	}
-	s := localvault.Open(*dir)
-	vals := map[string]string{}
-	if s.VaultExists() {
-		if vals, err = decryptAllValues(s); err != nil {
-			return err
-		}
+	vals, err := decryptAllValues(localvault.Open(*dir))
+	if err != nil {
+		return err
 	}
 	printCatN(redact.Redact(string(raw), vals), string(raw))
 	return nil
 }
 
-// redact — stdin redaction filter (safe for agents). Reads stdin, replaces
+// redact — stdin redaction filter. Reads stdin, replaces
 // known secret values and high-entropy unvaulted tokens with <agent-vault:key>
 // placeholders, and writes the redacted result to stdout. Same engine as
 // `read`, but stream-oriented: lets a caller (e.g. the AnB-MCP server) scrub
-// captured command output without ever writing the plaintext to disk. Never
-// reveals a value.
+// captured command output without writing it to disk. Unknown formats
+// and transformed secrets may evade the heuristics.
 func cmdRedact(args []string) error {
 	fs := newFS("redact")
 	dir := dirFlag(fs)
@@ -57,12 +54,9 @@ func cmdRedact(args []string) error {
 	if err != nil {
 		return fmt.Errorf("read stdin: %w", err)
 	}
-	s := localvault.Open(*dir)
-	vals := map[string]string{}
-	if s.VaultExists() {
-		if vals, err = decryptAllValues(s); err != nil {
-			return err
-		}
+	vals, err := decryptAllValues(localvault.Open(*dir))
+	if err != nil {
+		return err
 	}
 	fmt.Print(redact.Redact(string(raw), vals))
 	return nil

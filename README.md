@@ -18,15 +18,20 @@ its output and any logs it writes.
 alice exec --env GH_TOKEN='<agent-vault:gh-pat>' -- /opt/homebrew/bin/gh api user
 #   → the real token is injected into gh's environment when gh starts
 
-# An agent READS a config file — secrets come back redacted:
+# Read a trusted config with a known vault value:
 $ alice read config.yaml
-api_token: <agent-vault:stripe-key>      # never the real value
+api_token: <agent-vault:stripe-key>
 
 # Explicit reveal requires a TTY:
 $ alice get stripe-key --reveal          # refuses when stdout is piped
 ```
 
-**Breaking change in v3.7.0.** Direct exports require an interactive terminal
+**Before upgrading to v3.7.1**, review the [migration guide](CHANGELOG.md).
+Existing `exec` rules need explicit env-to-key bindings to inject secrets.
+Children receive only approved env entries. Validate Bob's policy with
+`bob check-authz --dir DIR` before restarting.
+
+**Since v3.7.0**, direct exports require an interactive terminal
 on stdin, stdout and stderr. This is Defense in Depth against non-interactive
 misuse. Agents can allocate PTYs, so the check cannot distinguish a human from
 an agent. See [migration](CHANGELOG.md) and [security boundaries](SECURITY.md).
@@ -80,10 +85,11 @@ request against it (like Kubernetes client-cert auth).
 
 - **Full agent-vault command surface** — `read`, `write`, `has`, `list`, `set`,
   `get`, `rm`, `import`, `init`, `scan`.
-- **Redaction engine** — `read` replaces known secret values and high-entropy
-  unvaulted tokens with `<agent-vault:key>` / `<agent-vault:UNVAULTED:sha256:…>`
-  placeholders; `write` restores them. Secret values never appear in `read`/`scan`
-  output.
+- **Redaction engine** — `read` and `redact` mask exact vault values and
+  suspected tokens. Detection of unvaulted, escaped or transformed values is
+  best effort. Use `scan` for hit metadata on unfamiliar formats. All three
+  commands require a readable initialized vault. Use `alice init` for a new,
+  intentionally empty vault. Investigate unexpected missing state first.
 - **Human-only exports** — `write`, `template`, `get --reveal`, `shell`,
   `eth new` and `eth show --reveal-mnemonic` require three TTY streams.
   Agents can inspect metadata, scan, read redacted files and store secrets
@@ -93,7 +99,8 @@ request against it (like Kubernetes client-cert auth).
   Go RE2 regex rules in `~/.anb/alice/exec-allowlist.rules`.
   Matched invocations resolve placeholders into the child's env and
   `syscall.Exec` the child without further prompting (agent-autonomous);
-  rules carry an optional env-subset column and label.
+  rules bind each secret env name to a canonical vault key. The child
+  receives only explicitly approved `--env` entries.
 - **Post-quantum mTLS** — Alice and Bob require TLS 1.3 with the hybrid
   X25519MLKEM768 key exchange. Both endpoints verify the peer against the AnB
   private CA and require ML-DSA-65 public keys and signatures throughout the
@@ -161,11 +168,13 @@ protect the endpoints:
 
 ## Install
 
-Building v3.7.0 requires **Go 1.27.5 or later**. Existing v3.6.2 deployments only need the Alice update. For a fresh install run both commands.
+Building v3.7.1 requires **Go 1.27.5 or later**. Update Alice, Bob and the
+recovery scripts together. From a source checkout, use `go install ./cmd/...`.
+Once the v3.7.1 tag is published, install both commands from the tag.
 
 ```sh
-go install github.com/kaka-milan-22/AnB/v3/cmd/bob@v3.7.0
-go install github.com/kaka-milan-22/AnB/v3/cmd/alice@v3.7.0
+go install github.com/kaka-milan-22/AnB/v3/cmd/bob@v3.7.1
+go install github.com/kaka-milan-22/AnB/v3/cmd/alice@v3.7.1
 ```
 
 After install, `alice version` / `bob version` (also `-V` / `--version`)
@@ -253,7 +262,7 @@ Then use it three ways — pick by *who* runs the command:
 ```sh
 # (a) agent / script (no TTY): inject a secret into a program that reads it from the environment.
 #     The command must be an ABSOLUTE path, and an operator must first bless a
-#     matching rule in ~/.anb/alice/exec-allowlist.rules (default-deny).
+#     matching rule with GH_TOKEN=gh-pat in ~/.anb/alice/exec-allowlist.rules.
 alice exec --env GH_TOKEN='<agent-vault:gh-pat>' \
   -- /opt/homebrew/bin/gh api user
 
@@ -482,14 +491,15 @@ It migrates only — it never uninstalls or deletes agent-vault. `alice set --st
 | `bob list-keys` | Show K versions in `envelope.json` (no password needed). |
 | `bob migrate-aad [--dir D] [--vault-dir D]` | One-time: re-seal every vault entry AAD-bound to its key name (v3.4.1+ upgrade). Offline; idempotent; backs up the vault first. See "Upgrading to v3.4.1" below. |
 
-### alice — agent-safe (no TTY required)
+### alice — non-interactive commands
 
 These commands can run without a TTY. `exec` passes resolved values to the
 allowlisted program through its environment. Review child output and logging.
 
 | Command | Description |
 |---|---|
-| `alice read <file>` | Print the file with secrets redacted |
+| `alice read <file>` | Print a numbered file with exact values and suspected tokens masked (best effort) |
+| `alice redact` | Filter stdin with the same rules as `read` and emit unnumbered output |
 | `alice has <keys...> [--json]` | Check existence (local metadata) |
 | `alice list [-ns NAME or -a] [-l] [--json] [glob]` | List stored key names. `-l` adds length/strength/master-key-version columns; a glob filters names. |
 | `alice status` | Enrollment + Bob reachability/unlock state |
@@ -885,7 +895,10 @@ encrypted at rest. But two reasons to clean up:
 > in a terminal to rotate Bob, restart the daemon, and migrate and verify the
 > selected vault. Substitute the deployed unit name or the corresponding launchd
 > command. The service supplies its usual unlock mechanism, listen address, and
-> idle TTL. The script retains all old keys and creates no backup.
+> idle TTL. Bob reads the password directly from the terminal. When automation
+> supplies `ANB_BOB_PASSWORD`, only the rotation command receives it from
+> the wrapper. Environment-based input can still be visible to same-user
+> processes. The script retains all old keys and creates no backup.
 > Run `alice rekey` and `alice rekey-status` on every remaining vault before
 > manually finalizing a version and restarting Bob. If any vault is unaccounted
 > for, keep its key available. Anyone with a historical envelope containing
@@ -1145,33 +1158,32 @@ Review allowlist prompts individually. Operators may use `alice shell` for inter
 `alice exec` consults `~/.anb/alice/exec-allowlist.rules` to decide
 whether to inject vault secrets into a given child invocation.
 
-The file is plain text. Each non-empty, non-comment line is one rule:
+Each non-comment rule has up to four tab-separated fields.
 
-    <regex>	<env-csv>	#<label>
+    <regex>	<env-csv>	#<label>	<scope-csv>
 
-Three tab-separated fields. The last two are optional. Implicit
-`^…$` anchor on the regex (operator cannot disable).
+Alice shell-escapes the absolute command and each argument, joins them
+with spaces and anchors the RE2 pattern at both ends. It uses the first rule
+matching the surface, argv and env. Scope defaults to `cli`. Only explicit
+`mcp` or `cli,mcp` rules apply to `--surface mcp`. Keep the surface, state
+directory, working directory and identity under the trusted launcher's control.
 
-**How matching works:**
-
-1. alice canonicalises the invocation as `shellescape(cmd) + ' ' +
-   shellescape(arg1) + ' ' + …`. Args with safe characters
-   (`[A-Za-z0-9_\-./:=@,]`) pass through unchanged; anything else
-   is POSIX single-quote wrapped.
-2. Rules are scanned top to bottom; first match wins.
-3. A match requires both the regex test to pass AND the operator's
-   `--env` keys to be a subset of the rule's env-csv.
-4. No match → hard-deny (TTY callers see an auto-bless prompt; non-
-   TTY callers exit non-zero with the suggested rule line).
-
-**Env-csv column:**
-
-| Value | Meaning |
+| Env column | Permission |
 |---|---|
-| empty | `--env` flags not allowed for this rule |
-| `KEY1` | operator's `--env` keys ⊆ `{KEY1}` |
-| `KEY1,KEY2,KEY3` | operator's `--env` keys ⊆ `{KEY1, KEY2, KEY3}` |
-| `*` | any `--env` name allowed (rare; loud warning) |
+| empty | No `--env` flags |
+| `GH_TOKEN=gh-pat` | Exactly `--env 'GH_TOKEN=<agent-vault:gh-pat>'`. The `default.gh-pat` alias resolves to the same key. |
+| `USER=ci.user,PASS=ci.pass` | Both bindings required, in either order |
+| `NAME` or `NAME,OTHER` | Any subset of those names with literal values only |
+| `*` | Any literal env name. Avoid this even for commands without vault access. |
+
+Review old rules with the new `alice allowlist-check` before rollout. Bare names and
+`*` can no longer authorize vault references. Bind the specific key for each
+approved env. Each secret must be one whole placeholder. Duplicate names,
+literal overrides alongside secrets and composite templates are rejected.
+For a DSN, vault the complete value. The child inherits no parent environment,
+including `HOME`, `PATH`, proxy and tool configuration. Test the target program
+under these conditions before rollout. Restrict token permissions and use a
+trusted executable with fixed arguments. Child output is still unfiltered.
 
 **Authoring rules:**
 
@@ -1182,36 +1194,28 @@ that string with `^…$`-bounded patterns.
 **Example file:**
 
 ```text
-# encipherr file ops with any path
-^/Users/me/\.local/bin/encipherr (encrypt|decrypt) file '?[^']+'?$	ENCIPHERR_KEY	# encipherr file ops
+# Fixed operation, least-privilege token
+^/opt/homebrew/bin/gh api user$	GH_TOKEN=gh-pat	# gh profile	cli,mcp
 
-# gh issue/api read-only with token
-^/opt/homebrew/bin/gh (api .+|issue view [0-9]+)$	GH_TOKEN	# gh ro
-
-# bob list-keys, no env
-^/Users/me/go/bin/bob list-keys$		# bob list-keys
-
-# n9e login with two env vars (either or both allowed)
-^/usr/bin/node /Users/me/work/n9e-login\.js$	N9E_USERNAME,N9E_PASSWORD	# n9e login
+# Fixed login script with two required keys
+^/usr/bin/node /Users/me/work/n9e-login\.js$	N9E_USER=n9euser,N9E_PASSWORD=n9epassword	# n9e login
 ```
 
 **Auto-bless:**
 
-When `alice exec`'s invocation doesn't match any rule AND both stdin
-and stderr are TTYs, alice prompts:
+On the CLI surface, when no rule matches and both stdin and stderr are
+TTYs, Alice prompts for approval. MCP never offers this prompt.
 
     Append this entry to exec-allowlist.rules? Type 'yes' to confirm [y/N]:
 
-On `yes`, alice appends a fully-escaped literal regex (so it matches
-exactly the originating invocation, no wildcards). Operator widens
-by hand-editing later. On anything else, alice exits non-zero
-silently — the deny output it already printed once is enough.
+On `yes`, Alice appends a CLI-only rule with literal argv and canonical
+key bindings. For literal-only requests it stores the names and omits
+their values. Review the rule and rerun the command to execute it.
 
 **Migration from v2.x:** On first run of v3.0+ alice, an existing
 `exec-allowlist.json` is converted to `exec-allowlist.rules`
-in place; the original is renamed `exec-allowlist.json.bak`. The
-generated rules match exactly the same invocations the JSON entries
-did — strictly behaviour-preserving.
+in place. The original is renamed `exec-allowlist.json.bak`. Migrated
+names authorize literals only. Review and add key bindings manually.
 
 ### Linting your allowlist
 
@@ -1229,10 +1233,10 @@ Checking /Users/you/.anb/alice/exec-allowlist.rules
 
 ⚠ line 7: env-wildcard (WARNING)
   ^/usr/bin/curl .+$	*	# debug curl
-  Hint: list specific env names (e.g. AUTH_TOKEN) unless the binary truly needs unrestricted env.
+  Hint: list specific literal names. For vault access bind NAME=key in a separate rule
 
 ℹ line 12: no-label (INFO)
-  ^/usr/bin/cat .+$	K
+  ^/usr/bin/cat .+$
   Hint: add `\t# <label>` as third column for audit attribution.
 
 Summary: 4 rules, 1 danger, 1 warnings, 1 info
@@ -1244,7 +1248,7 @@ Summary: 4 rules, 1 danger, 1 warnings, 1 info
 |---|---|---|---|
 | `DANGER` | regex matches everything, or covers a script-host with arbitrary `-c` argument | 1 | 1 |
 | `WARNING` | env column is `*`, or regex has unescaped `.` in a path component | 0 | 2 |
-| `INFO` | rule has no `# label` | 0 | 0 |
+| `INFO` | missing `# label` or literal-only env names | 0 | 0 |
 
 Plus parse errors (lines that fail `aclrules.Parse`) always exit 1.
 
@@ -1279,11 +1283,16 @@ Plus parse errors (lines that fail `aclrules.Parse`) always exit 1.
 }
 ```
 
-`rules` maps an identity (client-cert CommonName) to allowed key prefixes
-(`"*"` = all). **If `authz.json` is absent, `bob serve` refuses to start**
-(fail-closed) rather than silently granting everything. To run allow-all on
-purpose (local/dev), pass `bob serve --insecure-allow-all` or set
-`ANB_BOB_ALLOW_ALL=1`; Bob then logs a `WARN_ALLOW_ALL` event each start.
+Run `bob check-authz --dir DIR` to validate a policy without unlocking Bob.
+The restore script uses the same check. `rules` is a required object mapping
+nonblank client certificate CommonNames to arrays of key prefixes. An empty
+array denies all. `ci-` matches only the default namespace, `stage.` covers
+one namespace and `*` covers all. Empty strings, `null` entries and malformed
+prefixes stop startup even with `--insecure-allow-all`.
+
+**If `authz.json` is absent, `bob serve` refuses to start** by default.
+For local development, `bob serve --insecure-allow-all` or
+`ANB_BOB_ALLOW_ALL=1` enables allow-all and logs `WARN_ALLOW_ALL` at startup.
 
 ---
 

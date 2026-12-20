@@ -372,7 +372,7 @@ func TestAliceExecHappyPath(t *testing.T) {
 	ruleLine := aclrules.LiteralRule(
 		"/bin/sh",
 		[]string{"-c", `printf '%s' "$FOO" > "$1"`, "_", outFile},
-		[]string{"FOO"},
+		[]string{"FOO=smoke-key"},
 		"happy path test",
 	)
 	h.seedAllowlist(t, ruleLine)
@@ -461,7 +461,7 @@ func TestAliceExecFailClosedOnMissingKey(t *testing.T) {
 	ruleLine := aclrules.LiteralRule(
 		"/bin/sh",
 		[]string{"-c", `printf '%s' "$FOO" > "$1"`, "_", outFile},
-		[]string{"FOO"},
+		[]string{"FOO=nonexistent-key"},
 		"fail closed test",
 	)
 	h.seedAllowlist(t, ruleLine)
