@@ -10,13 +10,17 @@ import (
 )
 
 // rekey-status — local inspection of vault.json's per-entry K version.
-// No network call; doesn't know which K is "current" — see `bob list-keys`
+// The policy check still contacts Bob. Determine the current key separately — see `bob list-keys`
 // for that. Use this to confirm zero count for a K version before
 // running `bob rotate-master-key --finalize <id>`.
 func cmdRekeyStatus(args []string) error {
 	fs := newFS("rekey-status")
 	dir := dirFlag(fs)
 	parse(fs, args)
+	if err := check(*dir, "rekey-status"); err != nil {
+		return err
+	}
+
 	s := localvault.Open(*dir)
 	v, err := s.Load()
 	if err != nil {
@@ -28,6 +32,10 @@ func cmdRekeyStatus(args []string) error {
 		ver, _, perr := crypto.ParseVersion(e.Value)
 		if perr != nil {
 			ver = -1 // malformed; bucket under -1
+		}
+		for _, a := range e.History {
+			counts[a.KeyEpoch]++
+			total++
 		}
 		counts[ver]++
 		total++
@@ -64,6 +72,10 @@ func cmdRekey(args []string) error {
 	dir := dirFlag(fs)
 	reason := fs.String("reason", "[rekey]", `audit-only "why" string; logged in Bob's ALLOW line`)
 	parse(fs, args)
+	if err := check(*dir, "rekey"); err != nil {
+		return err
+	}
+
 	requireTTY("alice rekey")
 
 	s := localvault.Open(*dir)
@@ -75,27 +87,17 @@ func cmdRekey(args []string) error {
 		fmt.Println("Vault is empty — nothing to rekey.")
 		return nil
 	}
-	keys := make([]string, 0, len(v.Secrets))
-	packed := make([]string, 0, len(v.Secrets))
-	for k, e := range v.Secrets {
-		keys = append(keys, k)
-		packed = append(packed, e.Value)
-	}
 	cl, _, err := loadClient(s)
 	if err != nil {
 		return err
 	}
 	cl.SetReason(*reason)
-	_, rewraps, derr := cl.DecryptMany(keys, packed)
-	if derr != nil {
-		return derr
-	}
-	n, werr := applyRewraps(s, keys, packed, rewraps)
-	if werr != nil {
-		return werr
+	_, n, total, err := processVault(s, v, cl, false)
+	if err != nil {
+		return err
 	}
 	fmt.Fprintf(os.Stderr, "✓ Rekeyed: %d entr%s migrated to the current K (out of %d total).\n",
-		n, plural2(n, "y", "ies"), len(keys))
+		n, plural2(n, "y", "ies"), total)
 	if n == 0 {
 		fmt.Fprintln(os.Stderr, "  (no writeback applied; use alice rekey-status to verify)")
 	}

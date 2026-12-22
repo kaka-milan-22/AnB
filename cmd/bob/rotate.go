@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/kaka-milan-22/AnB/v3/internal/crypto"
+	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
 	"github.com/kaka-milan-22/AnB/v3/internal/term"
+	"github.com/kaka-milan-22/AnB/v3/internal/totp"
 )
 
 // rotate-master-password — by default re-wraps the existing master keys
@@ -205,9 +207,27 @@ func doFinalize(dir string, envFile *crypto.EnvelopeFile, pass string, id int, y
 // metadata only).
 func cmdListKeys(args []string) error {
 	fs := newFlags("list-keys")
+	vault := fs.String("vault-dir", "", "offline recovery: list Alice key dependencies only")
 	dir := fs.String("dir", "", "state dir")
 	parse(fs, args)
 
+	if *vault != "" {
+		v, err := localvault.Open(*vault).LoadRequired()
+		if err != nil {
+			return err
+		}
+		versions := map[int]bool{}
+		for _, e := range v.Secrets {
+			versions[e.Active().KeyEpoch] = true
+			for _, a := range e.History {
+				versions[a.KeyEpoch] = true
+			}
+		}
+		for ver := range versions {
+			fmt.Println(ver)
+		}
+		return nil
+	}
 	d := bobDir(*dir)
 	if !exists(d, "envelope.json") {
 		return fmt.Errorf("no envelope.json in %s — run `bob init` first", d)
@@ -300,6 +320,9 @@ func unwrapAll(envFile *crypto.EnvelopeFile, password string) (map[int][]byte, e
 // fresh KeyEnvelope back into envFile.Keys (preserving order by ID).
 // Salts are re-randomized per entry (free Argon2 cost refresh).
 func rewrapAll(envFile *crypto.EnvelopeFile, mks map[int][]byte, password string) error {
+	if err := totp.Rotate(envFile, mks); err != nil {
+		return err
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	// Preserve Created timestamps for existing keys; only set new keys
 	// to "now".

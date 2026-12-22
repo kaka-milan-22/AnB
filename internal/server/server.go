@@ -18,6 +18,7 @@ import (
 	"github.com/kaka-milan-22/AnB/v3/internal/keyname"
 	"github.com/kaka-milan-22/AnB/v3/internal/keystore"
 	"github.com/kaka-milan-22/AnB/v3/internal/proto"
+	"github.com/kaka-milan-22/AnB/v3/internal/totp"
 )
 
 const (
@@ -36,6 +37,7 @@ const (
 type Emitter func(kind string, kv ...any)
 
 type Server struct {
+	Gate    *totp.Gate
 	store   *keystore.Store
 	policy  *authz.Policy
 	audit   Emitter
@@ -135,6 +137,7 @@ func (s *Server) handleConn(conn *tls.Conn) {
 	// fixed-size bufio reader. Without this an authenticated client could send
 	// an unbounded line and OOM Bob.
 	r := bufio.NewReaderSize(conn, maxReqBytes)
+	var scope session
 	enc := json.NewEncoder(conn) // Encode appends '\n' → newline-delimited
 	for {
 		line, err := r.ReadSlice('\n')
@@ -150,7 +153,7 @@ func (s *Server) handleConn(conn *tls.Conn) {
 		if jErr := json.Unmarshal(line, &req); jErr != nil {
 			_ = enc.Encode(proto.Response{OK: false, Code: proto.CodeBadRequest, Error: "malformed request"})
 		} else {
-			body, marshalErr := json.Marshal(s.dispatch(identity, req))
+			body, marshalErr := json.Marshal(s.request(identity, &scope, req))
 			if marshalErr != nil || len(body)+1 > proto.MaxResponseBytes {
 				_ = enc.Encode(proto.Response{Code: proto.CodeInternal, Error: "response exceeds protocol limit"})
 				return
@@ -179,6 +182,8 @@ func (s *Server) dispatch(identity string, req proto.Request) proto.Response {
 			TTLRemaining: int(s.store.TTLRemaining().Seconds()),
 		}
 
+	case proto.OpUpdate, proto.OpRollback:
+		return s.update(identity, req)
 	case proto.OpEncrypt:
 		if resp, ok := s.guard(identity, []string{req.Key}, "encrypt", req.Reason); !ok {
 			return resp

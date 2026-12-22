@@ -31,6 +31,7 @@ import (
 	"github.com/kaka-milan-22/AnB/v3/internal/mtls"
 	"github.com/kaka-milan-22/AnB/v3/internal/redact"
 	"github.com/kaka-milan-22/AnB/v3/internal/server"
+	"github.com/kaka-milan-22/AnB/v3/internal/totp"
 )
 
 type bob struct {
@@ -39,6 +40,10 @@ type bob struct {
 }
 
 func startBob(t *testing.T, store *keystore.Store, policy *authz.Policy) *bob {
+	return startBobWithGate(t, store, policy, nil, func(string, ...any) {})
+}
+
+func startBobWithGate(t *testing.T, store *keystore.Store, policy *authz.Policy, gate *totp.Gate, audit server.Emitter) *bob {
 	t.Helper()
 	authority, err := ca.NewCA("e2e-ca", time.Hour)
 	if err != nil {
@@ -51,7 +56,8 @@ func startBob(t *testing.T, store *keystore.Store, policy *authz.Policy) *bob {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
-	srv := server.New(store, policy, func(kind string, kv ...any) {}) // discard audit in e2e
+	srv := server.New(store, policy, audit)
+	srv.Gate = gate
 	go srv.Serve(ln)
 	return &bob{authority: authority, addr: ln.Addr().String()}
 }
@@ -252,7 +258,9 @@ func newExecHarness(t *testing.T) *execHarness {
 
 	store := unlockedStore(t)
 	b := startBob(t, store, &authz.Policy{DefaultAllow: true})
-
+	return harnessFor(t, b)
+}
+func harnessFor(t *testing.T, b *bob) *execHarness {
 	tmpDir := t.TempDir()
 	aliceDir := filepath.Join(tmpDir, "alice-state")
 	if err := os.MkdirAll(aliceDir, 0o700); err != nil {
@@ -626,8 +634,7 @@ func TestAliceMigratesLegacyAllowlist(t *testing.T) {
 	// be defensive in case harness changes).
 	_ = os.Remove(filepath.Join(h.aliceDir, "exec-allowlist.rules"))
 
-	// Running any alice command triggers MigrateLegacy in main.go.
-	// MigrateLegacy uses ANB_ALICE_DIR env var (not --dir flag).
+	// An authorized status invocation migrates legacy rules in this profile.
 	cmd := exec.Command(h.alicePath, "status")
 	cmd.Env = append(os.Environ(), "ANB_ALICE_DIR="+h.aliceDir)
 	out, _ := cmd.CombinedOutput()

@@ -23,6 +23,10 @@ func cmdTemplate(args []string) error {
 	reason := fs.String("reason", "", `audit-only "why"; logged in Bob's ALLOW line`)
 	pos := parse(fs, args)
 	requireExportTTY("alice template")
+	if err := check(*dir, "template"); err != nil {
+		return err
+	}
+
 	if len(pos) != 2 {
 		return fmt.Errorf("usage: alice template <src> <dst> [--mode 0600] [--owner u:g] [--reason R]")
 	}

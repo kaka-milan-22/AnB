@@ -11,7 +11,7 @@ import (
 	"github.com/kaka-milan-22/AnB/v3/internal/strength"
 )
 
-// audit — local hygiene scan over stored metadata. No decryption, no Bob: it
+// audit — after the Bob policy check, inspect metadata without decryption. It
 // reads only what's already in vault.json. Flags three things:
 //   - weak secrets (entropy in the "weak" tier, ~<28 bit)
 //   - entries lagging the newest master-key version seen locally
@@ -26,6 +26,10 @@ func cmdAudit(args []string) error {
 	strict := fs.Bool("strict", false, "exit non-zero if any issue is found")
 	ignore := fs.String("ignore", "", "comma-separated globs to exclude from findings (e.g. '*user*,*-login')")
 	parse(fs, args)
+	if err := check(*dir, "audit"); err != nil {
+		return err
+	}
+
 	s := localvault.Open(*dir)
 	v, err := s.Load()
 	if err != nil {
@@ -67,6 +71,11 @@ func cmdAudit(args []string) error {
 
 	// Newest master-key version seen locally; entries below it lag behind.
 	maxEpoch := 0
+	for _, e := range v.Secrets {
+		for _, h := range e.History {
+			maxEpoch = max(maxEpoch, h.KeyEpoch)
+		}
+	}
 	for _, l := range listing {
 		if l.KeyEpoch > maxEpoch {
 			maxEpoch = l.KeyEpoch
@@ -79,6 +88,11 @@ func cmdAudit(args []string) error {
 			missing = append(missing, l)
 		} else if strength.Tier(l.EntropyBits) == "weak" {
 			weak = append(weak, l)
+		}
+		for _, h := range v.Secrets[l.Key].History {
+			if h.KeyEpoch < maxEpoch {
+				stale = append(stale, localvault.Listing{Key: fmt.Sprintf("%s (revision %d)", l.Key, h.Revision), KeyEpoch: h.KeyEpoch})
+			}
 		}
 		if l.KeyEpoch != 0 && l.KeyEpoch < maxEpoch {
 			stale = append(stale, l)

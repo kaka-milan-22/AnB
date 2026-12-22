@@ -49,7 +49,7 @@
 #
 # Requires: Bash, age, tar, shasum or sha256sum. Upload requires rclone.
 # Restore also requires jq,
-# ML-DSA-capable OpenSSL, and the restored side's AnB CLI.
+# ML-DSA-capable OpenSSL, and both AnB CLIs.
 # NOTE: file names with spaces inside the state dir are unsupported (AnB never
 #       creates any). Retention sorts by the timestamp embedded in the name.
 
@@ -109,7 +109,7 @@ backup_root() {
 }
 
 # Volatile files that must never enter a backup (pid/log/socket/lock).
-TAR_EXCLUDES='--exclude=*.log --exclude=*.pid --exclude=*.sock --exclude=*.lock'
+TAR_EXCLUDES='--exclude=.anb-state-* --exclude=*.log --exclude=*.pid --exclude=*.sock --exclude=*.lock'
 
 # A staging dir living next to the target so the final mv is same-filesystem
 # (atomic) and private keys never transit a world-shared $TMPDIR.
@@ -121,14 +121,13 @@ make_stage() {
 }
 
 alice_key_versions() {
-  alice rekey-status --dir "$1" | awk '
-    $1 == "(malformed)" { bad=1 }
-    $1 ~ /^v[0-9]+$/ { print substr($1, 2) }
-    $1 == "total" { total=1 }
-    END { exit (bad || !total) }'
+  # Recovery must work before Bob is running. Parse the staged ciphertext
+  # metadata offline, without sending a restored client key to any endpoint.
+  bob list-keys --vault-dir "$1"
 }
 
 bob_key_versions() {
+  bob totp policy validate --dir "$1" >/dev/null || return 1
   bob list-keys --dir "$1" | awk '
     $1 ~ /^[1-9][0-9]*$/ { print $1; if ($NF == "←") current++ }
     END { exit (current != 1) }'
@@ -163,6 +162,9 @@ pack_state() (
   if [ -z "$(find "$stage" -type f ! -name MANIFEST.txt -print -quit)" ]; then
     rm -rf "$stage"; trap - EXIT INT TERM
     die "nothing to back up in $dir (only runtime files?)"
+  fi
+  if [ "$side" = bob ] && [ -f "$stage/envelope.json" ] && [ "$label" != prerestore ]; then
+    bob totp policy validate --dir "$stage" >/dev/null || die "invalid TOTP state in snapshot"
   fi
   if [ "${CHECK_PAIR:-0}" = 1 ]; then
     "${side}_key_versions" "$stage" > "${out}.versions" ||
@@ -458,7 +460,7 @@ validate_restore_state() {
     [ -s "$stage/$file" ] || die "backup is missing required $side file: $file"
   done
   if [ "$side" = alice ]; then
-    need_cmd alice
+    need_cmd bob
     jq -e '[.bobAddr, .serverName, .identity] | all(type == "string" and length > 0)' \
       "$stage/config.json" >/dev/null 2>&1 || die "invalid Alice connection config"
     alice_key_versions "$stage" >/dev/null || die "invalid Alice vault"
@@ -657,6 +659,20 @@ cmd_restore() {
   trap 'rm -rf "$newstage"' EXIT
   trap 'exit 1' INT TERM
   validate_restore_state "$side" "$newstage"
+  # A restore into an existing enrolled Bob must not silently undo a
+  # reset, disable a factor or change command policy. Recover older sets
+  # in a separate directory and reconcile them before switching.
+  if [ "$side" = bob ] && [ -f "$dir/envelope.json" ]; then
+    jq -es '
+      length == 2 and
+      ((.[0].totp == null and .[0].version != 4) or
+       (.[0].totp.generation != null and
+        .[0].totp.generation == .[1].totp.generation and
+        .[0].totp.policy == .[1].totp.policy and
+        (.[0].totp.records | keys) == (.[1].totp.records | keys)))
+    ' "$dir/envelope.json" "$newstage/envelope.json" >/dev/null ||
+      die "TOTP configuration differs or is invalid. Restore to a new directory with --no-restart and reconcile enrollment first."
+  fi
   rm -f "$newstage/MANIFEST.txt"   # manifest is metadata, not state
   chmod 700 "$newstage"
   find "$newstage" -type f -name '*.key' -exec chmod 600 {} +

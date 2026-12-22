@@ -12,7 +12,7 @@ var (
 	pemBlock    = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9][A-Z0-9 -]*?-----.*?(?:-----END [A-Z0-9][A-Z0-9 -]*?-----|\z)`)
 	jsonField   = regexp.MustCompile(`"(?:[^"\\]|\\.)*"\s*:\s*"((?:[^"\\]|\\.)*)"`)
 	assignment  = regexp.MustCompile(`(?:^|[ \t,;])[A-Za-z_][A-Za-z0-9_.-]*(?:\s*=\s*|:\s+)("(?:[^"\\]|\\.)*"|'[^']*'|[^\s,;]+)`)
-	placeholder = regexp.MustCompile(placeholderRE.String() + "|" + unvaultedRE.String())
+	placeholder = regexp.MustCompile(placeholderRE.String() + "|" + unvaultedRE.String() + "|<agent-vault:HISTORY:[a-z0-9.-]+:[0-9]+>")
 	scalarPart  = regexp.MustCompile(`[^\s,;|:]+`)
 )
 

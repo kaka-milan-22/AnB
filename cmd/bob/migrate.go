@@ -79,7 +79,11 @@ func cmdMigrateAAD(args []string) error {
 			return fmt.Errorf("entry %q references key version %d not in envelope (retired?); vault unchanged, backup at %s", name, ver, bak)
 		}
 		// Already AAD-bound under this name? (idempotent re-run / partial prior run)
-		if _, oerr := crypto.OpenAAD(k, body, []byte(name)); oerr == nil {
+		header, raw, err := crypto.SplitRevision(body)
+		if err != nil {
+			return err
+		}
+		if _, oerr := crypto.OpenAAD(k, raw, crypto.ValueAAD(name, header)); oerr == nil {
 			already++
 			continue
 		}

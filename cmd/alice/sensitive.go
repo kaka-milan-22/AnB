@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/kaka-milan-22/AnB/v3/internal/ca"
-	"github.com/kaka-milan-22/AnB/v3/internal/crypto"
+
 	"github.com/kaka-milan-22/AnB/v3/internal/keyname"
 	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
 	"github.com/kaka-milan-22/AnB/v3/internal/pwgen"
@@ -25,8 +25,6 @@ import (
 	"github.com/kaka-milan-22/AnB/v3/internal/strength"
 	"github.com/kaka-milan-22/AnB/v3/internal/term"
 )
-
-func nowStamp() string { return time.Now().UTC().Format(time.RFC3339) }
 
 // set <key> — store a secret (human only). Value is encrypted by Bob.
 func cmdSet(args []string) error {
@@ -42,6 +40,10 @@ func cmdSet(args []string) error {
 	fs.IntVar(&genLen, "l", 0, "generator size with --generate (0 = style default)")
 	fs.IntVar(&genLen, "length", 0, "alias for -l")
 	pos := parse(fs, args)
+	if err := check(*dir, "set"); err != nil {
+		return err
+	}
+
 	if len(pos) != 1 {
 		return fmt.Errorf("usage: alice set <key> [flags]")
 	}
@@ -134,48 +136,18 @@ func cmdSet(args []string) error {
 		}
 	}
 
-	cl, _, err := loadClient(s)
+	cl, cfg, err := loadClient(s)
 	if err != nil {
 		return err
 	}
-	// Strength metadata is computed from the plaintext while it's still in
-	// memory, before it's handed to Bob. Length is exact (the ciphertext
-	// already leaks it); only the entropy estimate is coarsened.
-	lenBytes := len(value)
-	entropyBits := strength.EstimateBits(value)
-	packed, err := cl.Encrypt(key, value)
-	if err != nil {
-		return err
-	}
-	// KeyEpoch is the MASTER-KEY version that sealed this value, carried in the
-	// packed "v<N>:" prefix (legacy/no-prefix ⇒ version 1). It is NOT the
-	// password-derived envelope KEK — that wraps the master key, not the value.
-	epoch, _, _ := crypto.ParseVersion(packed)
-	now := nowStamp()
-	// Preserve the original CreatedAt on overwrite; UpdatedAt always records
-	// this write so created-vs-last-changed stay distinct.
-	createdAt := now
 	descVal := *desc
-	if already {
-		if existing.CreatedAt != "" {
-			createdAt = existing.CreatedAt
-		}
-		// Preserve the existing description on overwrite unless --desc was
-		// explicitly given (so a re-set doesn't silently wipe it).
-		if !descProvided {
-			descVal = existing.Desc
-		}
+	if already && !descProvided {
+		descVal = existing.Desc
 	}
-	entry := localvault.SecretEntry{
-		Value:       packed,
-		Desc:        descVal,
-		CreatedAt:   createdAt,
-		UpdatedAt:   now,
-		KeyEpoch:    epoch,
-		LenBytes:    lenBytes,
-		EntropyBits: entropyBits,
+	if err := stageValue(cl, cfg, v, key, value, descVal, 0, false); err != nil {
+		return err
 	}
-	v.Set(key, entry)
+	lenBytes, entropyBits := len(value), strength.EstimateBits(value)
 	if err := s.Save(v); err != nil {
 		return err
 	}
@@ -225,6 +197,10 @@ func cmdGet(args []string) error {
 	}
 	key := keyname.Canonical(pos[0])
 	s := localvault.Open(*dir)
+	if err := checkGet(s, key, *reveal); err != nil {
+		return err
+	}
+
 	v, err := s.Load()
 	if err != nil {
 		return err
@@ -311,6 +287,10 @@ func cmdRm(args []string) error {
 	dir := dirFlag(fs)
 	yes := fs.Bool("yes", false, "skip the confirm prompt (required when non-interactive)")
 	pos := parse(fs, args)
+	if err := check(*dir, "rm"); err != nil {
+		return err
+	}
+
 	if len(pos) == 0 {
 		return fmt.Errorf("usage: alice rm <key|glob>... [--yes]")
 	}
@@ -366,13 +346,17 @@ func cmdRm(args []string) error {
 }
 
 // desc <key> [text...] — show, set, or clear a secret's description. Pure
-// local metadata: no Bob, no decryption, value and other metadata untouched.
+// local metadata after the policy check, no decryption.
 // `alice desc k` shows it; `alice desc k some text` sets it; `--clear` empties it.
 func cmdDesc(args []string) error {
 	fs := newFS("desc")
 	dir := dirFlag(fs)
 	clear := fs.Bool("clear", false, "clear the description")
 	pos := parse(fs, args)
+	if err := check(*dir, "desc"); err != nil {
+		return err
+	}
+
 	if len(pos) == 0 {
 		return fmt.Errorf("usage: alice desc <key> [text...] | alice desc <key> --clear")
 	}
@@ -430,6 +414,10 @@ func cmdInit(args []string) error {
 	fs := newFS("init")
 	dir := dirFlag(fs)
 	parse(fs, args)
+	if err := check(*dir, "init"); err != nil {
+		return err
+	}
+
 	s := localvault.Open(*dir)
 	if s.VaultExists() {
 		fmt.Printf("Vault already exists at %s\n", s.VaultPath())
@@ -453,6 +441,10 @@ func cmdImport(args []string) error {
 	minLen := fs.Int("min-length", 8, "minimum value length to import")
 	yes := fs.Bool("yes", false, "skip the confirm prompt (required when non-interactive)")
 	pos := parse(fs, args)
+	if err := check(*dir, "import"); err != nil {
+		return err
+	}
+
 	if len(pos) != 1 {
 		return fmt.Errorf("usage: alice import <file> [--yes]")
 	}
@@ -530,16 +522,14 @@ func cmdImport(args []string) error {
 			return nil
 		}
 	}
-	cl, _, err := loadClient(s)
+	cl, cfg, err := loadClient(s)
 	if err != nil {
 		return err
 	}
-	for _, c := range toImport {
-		packed, err := cl.Encrypt(c.vaultKey, c.value)
-		if err != nil {
+	for i, c := range toImport {
+		if err := stageValue(cl, cfg, v, c.vaultKey, c.value, v.Secrets[c.vaultKey].Desc, 0, i+1 < len(toImport)); err != nil {
 			return err
 		}
-		v.Set(c.vaultKey, localvault.SecretEntry{Value: packed, CreatedAt: nowStamp()})
 	}
 	if err := s.Save(v); err != nil {
 		return err
@@ -554,6 +544,10 @@ func cmdScan(args []string) error {
 	dir := dirFlag(fs)
 	asJSON := fs.Bool("json", false, "output as JSON")
 	pos := parse(fs, args)
+	if err := check(*dir, "scan"); err != nil {
+		return err
+	}
+
 	if len(pos) != 1 {
 		return fmt.Errorf("usage: alice scan <file>")
 	}
@@ -597,6 +591,9 @@ func cmdEnroll(args []string) error {
 	serverName := fs.String("server-name", "", "SAN to verify on Bob's server cert")
 	caPath := fs.String("ca", "", "path to Bob's ca.crt (trust anchor)")
 	parse(fs, args)
+	if err := check(*dir, "enroll"); err != nil {
+		return err
+	}
 	if *identity == "" || *bob == "" || *caPath == "" {
 		return fmt.Errorf("usage: alice enroll --identity NAME --bob HOST:PORT --ca ca.crt [--server-name SAN]")
 	}
@@ -622,7 +619,11 @@ func cmdEnroll(args []string) error {
 	if err := s.WriteFile("ca.crt", caPEM, 0o644); err != nil {
 		return err
 	}
-	if err := s.SaveConfig(&localvault.Config{BobAddr: *bob, ServerName: sn, Identity: *identity}); err != nil {
+	cfg := &localvault.Config{BobAddr: *bob, ServerName: sn, Identity: *identity}
+	if old, err := s.LoadConfig(); err == nil {
+		cfg.HistoryLimit = old.HistoryLimit
+	}
+	if err := s.SaveConfig(cfg); err != nil {
 		return err
 	}
 	// v3.0+: scaffold exec-allowlist.rules so the first alice exec call gets a
@@ -710,6 +711,13 @@ func cmdInstallCert(args []string) error {
 	}
 
 	s := localvault.Open(*dir)
+	// Re-enrollment has already generated a fresh client.key. Check the
+	// incoming signed certificate against Bob before replacing an old one.
+	if _, err := os.Lstat(s.ClientCertPath()); !os.IsNotExist(err) {
+		if err := authorize(s, "install-cert", "", 0, 0, certPEM); err != nil {
+			return err
+		}
+	}
 	if err := s.WriteFile("client.crt", certPEM, 0o644); err != nil {
 		return err
 	}

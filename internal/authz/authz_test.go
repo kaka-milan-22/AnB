@@ -9,6 +9,7 @@ import (
 func TestPolicyLoadFailsClosed(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "authz.json")
 	for _, body := range []string{
+		`{"rules":{"ci":[],"ci":["*"]}}`, `{"rules":{},"group":{}}`,
 		`null`, `{}`, `{"rules":null}`, `{"rules":{"ci":null}}`,
 		`{"rules":{"ci":[""]}}`, `{"rules":{"ci":["ci-",null]}}`,
 		`{"rules":{"":["*"]}}`, `{"rules":{"  ":["*"]}}`, `{"rules":{"a\nb":["*"]}}`,

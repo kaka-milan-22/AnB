@@ -3,7 +3,7 @@ package crypto
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
+
 	"strconv"
 	"strings"
 	"time"
@@ -15,19 +15,24 @@ import (
 // and migrates that legacy shape into the v3 in-memory form.
 const EnvelopeSchemaVersion = 3
 
+// TOTPState contains only encrypted records and authenticated metadata.
+// A v4 envelope is deliberately unreadable by earlier versions.
 // EnvelopeFile is the on-disk container for one OR MORE wrapped master
 // keys. Each KeyEnvelope (`crypto.Envelope` with ID + Created set) holds
 // one K version; Current names which version Encrypt should use.
+type TOTPState struct {
+	Policy     string            `json:"policy"`
+	Generation string            `json:"generation"`
+	Records    map[string]string `json:"records"`
+	Seal       string            `json:"seal"`
+}
+
 type EnvelopeFile struct {
+	TOTP    *TOTPState `json:"totp,omitempty"`
 	Version int        `json:"version"`
 	Keys    []Envelope `json:"keys"`
 	Current int        `json:"current"`
 }
-
-// versionPrefixRE matches "v<N>:" at the start of a packed ciphertext.
-// Group 1 is the version digits. The colon is consumed; group 2 is the
-// remainder (the legacy "iv:tag:ct" body).
-var versionPrefixRE = regexp.MustCompile(`^v([0-9]+):(.*)$`)
 
 // PackVersion prepends a "v<N>:" tag to a legacy iv:tag:ct ciphertext.
 // Bob always emits packed strings with this prefix in v2.6+; readers
@@ -43,16 +48,20 @@ func ParseVersion(s string) (int, string, error) {
 	if s == "" {
 		return 0, "", fmt.Errorf("crypto: empty packed value")
 	}
-	m := versionPrefixRE.FindStringSubmatch(s)
-	if m == nil {
-		// No prefix → legacy v1.
+	prefix, body, ok := strings.Cut(s, ":")
+	if !ok || len(prefix) < 2 || prefix[0] != 'v' {
 		return 1, s, nil
 	}
-	v, err := strconv.Atoi(m[1])
+	for _, ch := range prefix[1:] {
+		if ch < '0' || ch > '9' {
+			return 1, s, nil
+		}
+	}
+	v, err := strconv.Atoi(prefix[1:])
 	if err != nil || v < 1 {
 		return 0, "", fmt.Errorf("crypto: bad version prefix in %q", firstSegment(s))
 	}
-	return v, m[2], nil
+	return v, body, nil
 }
 
 // firstSegment returns the substring before the first ':' for use in
@@ -75,7 +84,9 @@ func firstSegment(s string) string {
 func LoadEnvelopeFile(data []byte) (*EnvelopeFile, error) {
 	// Probe: a v3 file has a top-level `keys` array.
 	var probe struct {
-		Keys json.RawMessage `json:"keys"`
+		Version int
+		TOTP    json.RawMessage
+		Keys    json.RawMessage `json:"keys"`
 	}
 	if err := json.Unmarshal(data, &probe); err != nil {
 		return nil, fmt.Errorf("envelope: %w", err)
@@ -88,7 +99,16 @@ func LoadEnvelopeFile(data []byte) (*EnvelopeFile, error) {
 		if len(f.Keys) == 0 {
 			return nil, fmt.Errorf("envelope: v3 file has empty keys[]")
 		}
-		if f.Version != EnvelopeSchemaVersion {
+		switch f.Version {
+		case EnvelopeSchemaVersion:
+			if len(probe.TOTP) != 0 {
+				return nil, fmt.Errorf("envelope: TOTP requires version 4")
+			}
+		case 4:
+			if f.TOTP == nil || f.TOTP.Records == nil || f.TOTP.Seal == "" || f.TOTP.Generation == "" || len(f.TOTP.Policy) != 64 {
+				return nil, fmt.Errorf("envelope: incomplete TOTP state")
+			}
+		default:
 			return nil, fmt.Errorf("envelope: unsupported version %d", f.Version)
 		}
 		seen := make(map[int]bool, len(f.Keys))
@@ -111,10 +131,16 @@ func LoadEnvelopeFile(data []byte) (*EnvelopeFile, error) {
 		}
 		return &f, nil
 	}
+	if probe.Version != 0 || len(probe.TOTP) > 0 {
+		return nil, fmt.Errorf("envelope: missing keys")
+	}
 	// Legacy v2 single-key shape.
 	var legacy Envelope
 	if err := json.Unmarshal(data, &legacy); err != nil {
 		return nil, fmt.Errorf("envelope (legacy v2): %w", err)
+	}
+	if legacy.Wrapped == "" || legacy.Salt == "" {
+		return nil, fmt.Errorf("envelope: incomplete legacy state")
 	}
 	legacy.ID = 1
 	if legacy.Created == "" {
@@ -127,9 +153,12 @@ func LoadEnvelopeFile(data []byte) (*EnvelopeFile, error) {
 	}, nil
 }
 
-// MarshalEnvelopeFile produces v3 JSON for on-disk storage.
+// MarshalEnvelopeFile produces versioned JSON for on-disk storage.
 func MarshalEnvelopeFile(f *EnvelopeFile) ([]byte, error) {
 	f.Version = EnvelopeSchemaVersion
+	if f.TOTP != nil {
+		f.Version = 4
+	}
 	return json.MarshalIndent(f, "", "  ")
 }
 

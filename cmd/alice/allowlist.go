@@ -24,6 +24,9 @@ func cmdAllowlistCheck(args []string) error {
 		return err
 	}
 
+	if err := check(*dir, "allowlist-check"); err != nil {
+		return err
+	}
 	path := *fileFlag
 	if path == "" {
 		s := localvault.Open(*dir)

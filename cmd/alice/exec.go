@@ -221,6 +221,15 @@ func cmdExec(args []string) error {
 	s := localvault.Open(*dir)
 
 	rulesPath := filepath.Join(s.Dir, "exec-allowlist.rules")
+	// A legacy migration writes rules, so authorize it first. Other denied
+	// invocations still fail without connecting to Bob.
+	if _, err := os.Stat(rulesPath); os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(s.Dir, "exec-allowlist.json")); err == nil {
+			if err := check(*dir, "exec"); err != nil {
+				return err
+			}
+		}
+	}
 	rules, err := aclrules.LoadFile(rulesPath)
 	if err != nil {
 		if errors.Is(err, aclrules.ErrRulesMissing) {
@@ -277,6 +286,9 @@ func cmdExec(args []string) error {
 		if *surfaceFlag == "cli" && term.StdinIsTTY() && term.IsTTY(os.Stderr) {
 			fmt.Fprintln(os.Stderr, denyMsg)
 			if confirmAppend(os.Stdin, os.Stderr) {
+				if err := authorizeExec(*dir); err != nil {
+					return err
+				}
 				line := aclrules.LiteralRule(cmdName, childArgs, bindings,
 					"auto-blessed "+timeNowRFC3339())
 				if err := appendRuleLine(rulesPath, line); err != nil {
@@ -294,6 +306,9 @@ func cmdExec(args []string) error {
 		return errors.New(denyMsg)
 	}
 
+	if err := authorizeExec(*dir); err != nil {
+		return err
+	}
 	// Past the gate — proceed with vault lookup, decrypt, restore, exec.
 	plaintexts := map[string]string{}
 	if len(keySet) > 0 {
@@ -459,4 +474,12 @@ func buildDenyMsgV3(rulesPath, cmd string, args, envNames []string) string {
 		"  %s\n\n"+
 		"(Bare names allow any literal value. NAME=key binds a whole vault reference.)",
 		cmd, argsRender, envRender, rulesPath, suggestion)
+}
+
+func authorizeExec(dir string) error {
+	// Already checked before legacy migration.
+	if invocation.cl != nil {
+		return nil
+	}
+	return check(dir, "exec")
 }

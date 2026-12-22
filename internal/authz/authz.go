@@ -21,6 +21,7 @@
 package authz
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,7 +49,7 @@ type Policy struct {
 // Only "*" can span namespaces. An empty bare prefix is never intentional.
 var validPrefix = regexp.MustCompile(`^(?:\*|[a-z0-9][a-z0-9-]*|` + keyname.Component + `\.(?:[a-z0-9][a-z0-9-]*)?)$`)
 
-func validIdentity(id string) bool {
+func ValidIdentity(id string) bool {
 	return id != "" && strings.TrimSpace(id) == id && strings.IndexFunc(id, unicode.IsControl) == -1
 }
 
@@ -62,15 +63,20 @@ func OpenOrDefault(path string) (*Policy, error) {
 	if err != nil {
 		return nil, err
 	}
-	var p Policy
-	if err := json.Unmarshal(b, &p); err != nil {
+	if err := rejectDuplicateKeys(b); err != nil {
 		return nil, err
+	}
+	var p Policy
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil || !json.Valid(b) {
+		return nil, errors.New("authz: invalid JSON policy")
 	}
 	if p.Rules == nil {
 		return nil, errors.New("authz: rules must be an object (use {} to deny all)")
 	}
 	for id, prefixes := range p.Rules {
-		if !validIdentity(id) || prefixes == nil {
+		if !ValidIdentity(id) || prefixes == nil {
 			return nil, fmt.Errorf("authz: rules[%q] requires a valid identity and a prefix array", id)
 		}
 		for i, pre := range prefixes {
@@ -80,7 +86,7 @@ func OpenOrDefault(path string) (*Policy, error) {
 		}
 	}
 	for id, n := range p.RateLimits {
-		if !validIdentity(id) {
+		if !ValidIdentity(id) {
 			return nil, fmt.Errorf("authz: invalid rate_limits identity %q", id)
 		}
 		if n <= 0 {
@@ -108,7 +114,7 @@ func (p *Policy) Allowed(identity, key string) bool {
 		return true
 	}
 	prefixes, ok := p.Rules[identity]
-	if !ok || !validIdentity(identity) {
+	if !ok || !ValidIdentity(identity) {
 		return false
 	}
 	namespace, short := keyname.Split(key)
@@ -125,4 +131,39 @@ func (p *Policy) Allowed(identity, key string) bool {
 		}
 	}
 	return false
+}
+
+// Prevent conflicting identity grants from being silently merged by JSON.
+func rejectDuplicateKeys(b []byte) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	var value func() error
+	value = func() error {
+		tok, err := d.Token()
+		if err != nil {
+			return err
+		}
+		if tok != json.Delim('{') && tok != json.Delim('[') {
+			return nil
+		}
+		seen := map[string]bool{}
+		for d.More() {
+			if tok == json.Delim('{') {
+				member, err := d.Token()
+				if err != nil {
+					return err
+				}
+				name, ok := member.(string)
+				if !ok || seen[name] {
+					return errors.New("authz: duplicate or invalid member")
+				}
+				seen[name] = true
+			}
+			if err := value(); err != nil {
+				return err
+			}
+		}
+		_, err = d.Token()
+		return err
+	}
+	return value()
 }

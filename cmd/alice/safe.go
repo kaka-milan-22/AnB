@@ -25,6 +25,10 @@ func cmdRead(args []string) error {
 	fs := newFS("read")
 	dir := dirFlag(fs)
 	pos := parse(fs, args)
+	if err := check(*dir, "read"); err != nil {
+		return err
+	}
+
 	if len(pos) != 1 {
 		return fmt.Errorf("usage: alice read <file>")
 	}
@@ -50,6 +54,10 @@ func cmdRedact(args []string) error {
 	fs := newFS("redact")
 	dir := dirFlag(fs)
 	parse(fs, args)
+	if err := check(*dir, "redact"); err != nil {
+		return err
+	}
+
 	raw, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		return fmt.Errorf("read stdin: %w", err)
@@ -84,6 +92,10 @@ func cmdWrite(args []string) error {
 	quiet := fs.Bool("quiet", false, "suppress status lines on stderr; the target file still receives plaintext")
 	pos := parse(fs, args)
 	requireExportTTY("alice write")
+	if err := check(*dir, "write"); err != nil {
+		return err
+	}
+
 	if len(pos) != 1 {
 		return fmt.Errorf("usage: alice write <file> [--content C]")
 	}
@@ -174,6 +186,10 @@ func cmdHas(args []string) error {
 	dir := dirFlag(fs)
 	asJSON := fs.Bool("json", false, "output as JSON")
 	pos := parse(fs, args)
+	if err := check(*dir, "has"); err != nil {
+		return err
+	}
+
 	if len(pos) == 0 {
 		return fmt.Errorf("usage: alice has <keys...>")
 	}
@@ -224,6 +240,10 @@ func cmdList(args []string) error {
 	fs.BoolVar(&long, "l", false, "long format: show length, strength, and master-key version columns")
 	fs.BoolVar(&long, "long", false, "alias for -l")
 	pos := parse(fs, args)
+	if err := check(*dir, "list"); err != nil {
+		return err
+	}
+
 	s := localvault.Open(*dir)
 	v, err := s.Load()
 	if err != nil {
@@ -287,6 +307,10 @@ func cmdStatus(args []string) error {
 	dir := dirFlag(fs)
 	asJSON := fs.Bool("json", false, "output as JSON")
 	parse(fs, args)
+	if err := check(*dir, "status"); err != nil {
+		return err
+	}
+
 	s := localvault.Open(*dir)
 
 	if *asJSON {

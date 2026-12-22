@@ -1,6 +1,6 @@
 // Package client is Alice's side of the oracle: a thin mTLS RPC to Bob. Each
-// call opens a fresh TLS connection, sends one newline-JSON request, reads one
-// response, and closes. Daemon failure codes are mapped to typed errors so the
+// unscoped call opens a fresh TLS connection. Begin pins a connection to a
+// single CLI operation, including any bounded batches. Daemon failure codes are mapped to typed errors so the
 // CLI can render distinct UX (locked vs unauthorized vs unreachable).
 package client
 
@@ -29,6 +29,8 @@ var (
 )
 
 type Client struct {
+	conn   *tls.Conn
+	reader *bufio.Reader
 	addr   string
 	tlsCfg *tls.Config
 	dialTO time.Duration
@@ -54,19 +56,24 @@ func New(addr, serverName string, clientCertPEM, clientKeyPEM, caPEM []byte) (*C
 
 func (c *Client) call(req proto.Request) (proto.Response, error) {
 	req.Reason = c.reason
-	d := &net.Dialer{Timeout: c.dialTO}
-	conn, err := tls.DialWithDialer(d, "tcp", c.addr, c.tlsCfg)
-	if err != nil {
-		return proto.Response{}, fmt.Errorf("%w: %v", ErrUnreachable, err)
+	conn := c.conn
+	reader := c.reader
+	if conn == nil {
+		var err error
+		conn, err = c.dial()
+		if err != nil {
+			return proto.Response{}, err
+		}
+		defer conn.Close()
+		reader = bufio.NewReader(conn)
 	}
-	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
 
 	b, _ := json.Marshal(req)
 	if _, err := conn.Write(append(b, '\n')); err != nil {
 		return proto.Response{}, fmt.Errorf("%w: %v", ErrUnreachable, err)
 	}
-	line, err := bufio.NewReader(io.LimitReader(conn, proto.MaxResponseBytes+1)).ReadBytes('\n')
+	line, err := bufio.NewReader(io.LimitReader(reader, proto.MaxResponseBytes+1)).ReadBytes('\n')
 	if len(line) > proto.MaxResponseBytes {
 		return proto.Response{}, ErrProtocol
 	}
@@ -135,10 +142,15 @@ func (c *Client) Decrypt(key, packed string) (plaintext, rewrappedPacked string,
 // the current K (caller should write back). nil when nothing needs
 // rewrapping.
 func (c *Client) DecryptMany(keys, packed []string) (plaintexts, rewrappedMany []string, err error) {
+	return c.DecryptBatch(keys, packed, false)
+}
+
+// DecryptBatch marks intermediate frames of a single bulk invocation.
+func (c *Client) DecryptBatch(keys, packed []string, more bool) ([]string, []string, error) {
 	if len(packed) == 0 {
 		return nil, nil, nil
 	}
-	resp, err := c.call(proto.Request{Op: proto.OpDecryptMany, Keys: keys, PackedMany: packed})
+	resp, err := c.call(proto.Request{Op: proto.OpDecryptMany, More: more, Keys: keys, PackedMany: packed})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -157,5 +169,64 @@ func (c *Client) Status() (unlocked bool, ttlRemaining int, err error) {
 	if err != nil {
 		return false, 0, err
 	}
+	if !resp.OK {
+		return false, 0, mapErr(resp)
+	}
 	return resp.Unlocked, resp.TTLRemaining, nil
+}
+
+func (c *Client) Update(r proto.Request) (proto.Response, error) {
+	resp, err := c.call(r)
+	if err != nil {
+		return resp, err
+	}
+	if !resp.OK {
+		return resp, mapErr(resp)
+	}
+	return resp, nil
+}
+
+func (c *Client) dial() (*tls.Conn, error) {
+	d := &net.Dialer{Timeout: c.dialTO}
+	conn, err := tls.DialWithDialer(d, "tcp", c.addr, c.tlsCfg)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
+	}
+	return conn, nil
+}
+
+func (c *Client) Close() {
+	if c.conn != nil {
+		c.conn.Close()
+	}
+}
+
+func (c *Client) Begin(r proto.Request, prompt func() (string, error)) error {
+	if c.conn != nil {
+		return ErrProtocol
+	}
+	conn, err := c.dial()
+	if err != nil {
+		return err
+	}
+	c.conn = conn
+	c.reader = bufio.NewReader(conn)
+	resp, err := c.call(r)
+	if err == nil && resp.Code == proto.CodeTOTP {
+		r.OTP, err = prompt()
+		if err == nil {
+			if r.OTP == "" {
+				err = errors.New("TOTP required")
+			} else {
+				resp, err = c.call(r)
+			}
+		}
+	}
+	if err == nil && !resp.OK {
+		err = mapErr(resp)
+	}
+	if err != nil {
+		c.Close()
+	}
+	return err
 }

@@ -7,6 +7,18 @@ description: Use when an AI agent needs to work with secrets kept in AnB / alice
 
 ## Agent-safe use
 
+On v3.8, `alice history KEY --json` returns metadata only. Archived
+`<agent-vault:HISTORY:KEY:N>` markers never resolve. Use active bindings
+only. Changing a value normally retains ten older encrypted revisions.
+Online deletion and pruning cannot erase backups or revoke provider tokens.
+
+Bob decides the per-identity TOTP policy. Default exec stays unattended.
+If a command requests a code, stop and leave it to the human operator on
+a trusted terminal. Never request a code, seed or QR in chat, drive a PTY
+to enter one, change policy, or try another identity. Rollback and prune
+need explicit operator direction. A rollback creates a new revision.
+Never treat these protections as a sandbox for a client certificate.
+
 Keep values out of prompts, logs and files. Use `<agent-vault:KEY>` only with
 an approved `alice exec` consumer. The child inherits stdout and stderr.
 Check that it will not echo credentials. Bob authorizes requests by identity.

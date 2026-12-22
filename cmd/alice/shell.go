@@ -53,6 +53,9 @@ func cmdShell(args []string) error {
 	}
 
 	requireExportTTY("alice shell")
+	if err := check(*dir, "shell"); err != nil {
+		return err
+	}
 
 	parsed, keySet, err := parseEnvFlag(envs.vals)
 	if err != nil {

@@ -18,16 +18,17 @@ import (
 	"github.com/kaka-milan-22/AnB/v3/internal/statefile"
 )
 
-const Version = 1
+// Version 38 prevents v3.7.1 writers from discarding revision history.
+const Version = 38
 
 // SecretEntry mirrors agent-vault's shape; Value is Bob-produced ciphertext.
-// Fields after CreatedAt are additive (omitempty) so vault.json written by
-// older alices still loads and re-marshals cleanly; they populate on the next
-// set or rewrap.
+// Legacy vaults receive revision 1 in memory until the first successful save.
 type SecretEntry struct {
-	Value     string `json:"value"` // iv:tag:ct from Bob
-	Desc      string `json:"desc,omitempty"`
-	CreatedAt string `json:"createdAt"`
+	Revision  uint64    `json:"revision"`
+	History   []Archive `json:"history,omitempty"`
+	Value     string    `json:"value"` // opaque versioned ciphertext from Bob
+	Desc      string    `json:"desc,omitempty"`
+	CreatedAt string    `json:"createdAt"`
 	// UpdatedAt is the last time the VALUE changed (RFC3339 UTC). Empty means
 	// the value hasn't changed since CreatedAt. Rewraps do NOT bump it — the
 	// plaintext is unchanged, only the master-key version.
@@ -55,9 +56,10 @@ type Vault struct {
 
 // Config is Alice's connection profile to Bob.
 type Config struct {
-	BobAddr    string `json:"bobAddr"`    // host:port
-	ServerName string `json:"serverName"` // SAN to verify on Bob's cert
-	Identity   string `json:"identity"`   // CN baked into the client cert
+	HistoryLimit *int   `json:"historyLimit,omitempty"`
+	BobAddr      string `json:"bobAddr"`    // host:port
+	ServerName   string `json:"serverName"` // SAN to verify on Bob's cert
+	Identity     string `json:"identity"`   // CN baked into the client cert
 }
 
 type Store struct{ Dir string }
@@ -110,8 +112,20 @@ func (s *Store) LoadRequired() (*Vault, error) {
 	if err := json.Unmarshal(b, &v); err != nil {
 		return nil, err
 	}
-	if v.Version != Version || v.Secrets == nil {
+	if (v.Version != Version && v.Version != 1) || v.Secrets == nil {
 		return nil, errors.New("invalid vault version or secrets map")
+	}
+	for key, e := range v.Secrets {
+		if v.Version == 1 {
+			if e.Revision != 0 || e.History != nil {
+				return nil, errors.New("mixed vault schemas")
+			}
+			e.Revision = 1
+			v.Secrets[key] = e
+		}
+		if err := e.validate(); err != nil {
+			return nil, err
+		}
 	}
 	v.revision = sha256.Sum256(b)
 	return &v, nil
@@ -142,7 +156,15 @@ func (s *Store) Save(v *Vault) error {
 	if v.Secrets == nil {
 		v.Secrets = map[string]SecretEntry{}
 	}
-	data := mustJSON(v)
+	for _, e := range v.Secrets {
+		if err := e.validate(); err != nil {
+			return err
+		}
+	}
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
 	if err := s.writeAtomic(s.VaultPath(), data, 0600); err != nil {
 		return err
 	}
@@ -193,7 +215,12 @@ func (v *Vault) Has(key string) bool { _, ok := v.Secrets[key]; return ok }
 
 func (v *Vault) Get(key string) (SecretEntry, bool) { e, ok := v.Secrets[key]; return e, ok }
 
-func (v *Vault) Set(key string, e SecretEntry) { v.Secrets[key] = e }
+func (v *Vault) Set(key string, e SecretEntry) {
+	if e.Revision == 0 {
+		e.Revision = 1
+	}
+	v.Secrets[key] = e
+}
 
 func (v *Vault) Remove(key string) bool {
 	if _, ok := v.Secrets[key]; !ok {

@@ -11,7 +11,7 @@ import (
 // first-argument completion. Kept here (not derived from the dispatch map) so
 // the hidden helpers (__complete-keys) stay out of completion.
 var commandsForCompletion = []string{
-	"read", "write", "has", "list", "status", "exec",
+	"history", "rollback", "redact", "read", "write", "has", "list", "status", "exec",
 	"set", "get", "rm", "desc", "import", "gen",
 	"init", "scan", "template", "shell",
 	"rekey", "rekey-status", "backfill-meta", "audit",
@@ -20,7 +20,7 @@ var commandsForCompletion = []string{
 }
 
 // keyTakingCommands complete an existing secret key name as their argument.
-var keyTakingCommands = "get|rm|desc|has"
+var keyTakingCommands = "history|rollback|get|rm|desc|has"
 
 // completion <zsh|bash> — print a shell completion script. The script
 // completes subcommands, and for key-taking commands completes existing key
@@ -28,6 +28,10 @@ var keyTakingCommands = "get|rm|desc|has"
 func cmdCompletion(args []string) error {
 	fs := newFS("completion")
 	pos := parse(fs, args)
+	if err := check("", "completion"); err != nil {
+		return err
+	}
+
 	shell := "zsh"
 	if len(pos) > 0 {
 		shell = pos[0]
@@ -49,6 +53,10 @@ func cmdCompleteKeys(args []string) error {
 	fs := newFS("__complete-keys")
 	dir := dirFlag(fs)
 	parse(fs, args)
+	if err := check(*dir, "__complete-keys"); err != nil {
+		return err
+	}
+
 	v, err := localvault.Open(*dir).Load()
 	if err != nil {
 		return nil // stay silent: completion must never error out the shell

@@ -170,6 +170,10 @@ func (s *Store) TTLRemaining() time.Duration {
 // the vault key name, bound into the ciphertext as AAD so an entry cannot be
 // swapped for another's ciphertext.
 func (s *Store) Encrypt(name string, plaintext []byte) (string, error) {
+	return s.EncryptRevision(name, plaintext, "")
+}
+
+func (s *Store) EncryptRevision(name string, plaintext []byte, header string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.current == 0 {
@@ -179,12 +183,12 @@ func (s *Store) Encrypt(name string, plaintext []byte) (string, error) {
 	if k.data == nil {
 		return "", ErrLocked
 	}
-	raw, err := crypto.SealAAD(k.data, plaintext, []byte(name))
+	raw, err := crypto.SealAAD(k.data, plaintext, crypto.ValueAAD(name, header))
 	if err != nil {
 		return "", err
 	}
 	s.armLocked(false)
-	return crypto.PackVersion(s.current, raw), nil
+	return crypto.PackVersion(s.current, header+raw), nil
 }
 
 // Decrypt opens packed and returns (plaintext, rewrapped, currentVer, err).
@@ -201,6 +205,17 @@ func (s *Store) Encrypt(name string, plaintext []byte) (string, error) {
 //
 // A ciphertext without a "v<N>:" prefix is treated as legacy version 1.
 func (s *Store) Decrypt(name string, packed string) (plaintext []byte, rewrapped string, currentVer bool, err error) {
+	return s.open(name, packed, true)
+}
+
+// Verify authenticates internal state without treating a policy check as
+// master-key use for idle timeout purposes.
+func (s *Store) Verify(name, packed string) error {
+	pt, _, _, err := s.open(name, packed, false)
+	crypto.Wipe(pt)
+	return err
+}
+func (s *Store) open(name, packed string, touch bool) (plaintext []byte, rewrapped string, currentVer bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.current == 0 {
@@ -215,9 +230,17 @@ func (s *Store) Decrypt(name string, packed string) (plaintext []byte, rewrapped
 	if !ok {
 		return nil, "", false, ErrUnknownVersion
 	}
-	pt, oerr := crypto.OpenAAD(k.data, raw, []byte(name))
+	header, raw, err := crypto.SplitRevision(raw)
+	if err != nil {
+		return nil, "", false, err
+	}
+	aad := crypto.ValueAAD(name, header)
+	pt, oerr := crypto.OpenAAD(k.data, raw, aad)
 	if oerr != nil {
 		return nil, "", false, oerr
+	}
+	if !touch {
+		return pt, "", ver == s.current, nil
 	}
 	if ver == s.current {
 		s.armLocked(false)
@@ -226,7 +249,7 @@ func (s *Store) Decrypt(name string, packed string) (plaintext []byte, rewrapped
 	// Rewrap under current K (with the same name-AAD) so the caller can migrate
 	// lazily across key-version bumps.
 	cur := s.keys[s.current]
-	sealed, serr := crypto.SealAAD(cur.data, pt, []byte(name))
+	sealed, serr := crypto.SealAAD(cur.data, pt, aad)
 	if serr != nil {
 		// Plaintext is unsafe to return on the error path — a confused
 		// caller might log/return it instead of bailing cleanly. Wipe
@@ -238,7 +261,7 @@ func (s *Store) Decrypt(name string, packed string) (plaintext []byte, rewrapped
 		return nil, "", false, serr
 	}
 	s.armLocked(false)
-	return pt, crypto.PackVersion(s.current, sealed), false, nil
+	return pt, crypto.PackVersion(s.current, header+sealed), false, nil
 }
 
 // Zeroize wipes all keys immediately (explicit lock). Does not fire onLock.

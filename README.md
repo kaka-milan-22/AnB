@@ -166,11 +166,134 @@ protect the endpoints:
 
 ---
 
+## Secret history and per-identity TOTP
+
+Upgrade both binaries and recovery scripts together. Back up Alice and Bob
+first. A v3.7.1 vault and its ML-DSA-65 certificates work without another
+`init` or enrollment. Start the new Bob before using the new Alice. Existing
+identities begin with TOTP disabled. An enrolled Alice contacts Bob for
+command policy even for metadata, completion and local changes. If Bob is
+unavailable the check fails. Plan for this when scheduling jobs.
+
+### Secret revisions
+
+```sh
+alice history github.token
+alice history github.token --json
+alice rollback github.token --revision 3
+alice history github.token --prune --keep 10
+alice history github.token --prune --keep 0
+```
+
+A new or legacy entry starts at revision 1 with no synthetic history.
+`set`, `import`, `eth new` and `eth import` archive the previous value on a
+change. Bob compares the authenticated value in memory. A repeated value,
+description change or rekey leaves the counter unchanged. The Master Key
+version identifies the encryption key and advances independently. History
+prints revision metadata only. The CLI has no archive reveal command.
+
+The default is 10 archived revisions **plus** the active one. Set the optional
+integer `historyLimit` in Alice's existing `config.json` to change it. A lower
+positive limit applies at the next changed value or rollback. Zero stops new
+archiving and leaves existing archives intact. Editing config does not prune.
+Pruning needs three TTYs and explicit confirmation. It keeps the newest N
+archives without renumbering or removing the active revision.
+
+Rollback creates a fresh revision under the current Master Key. For example,
+restoring 3 over 11 creates 12. An active, pruned, absent or invalid revision
+is refused. Provider revocation still applies to the restored token.
+Concurrent writers receive an explicit conflict if their snapshot changed.
+Reload history before retrying. `rm` removes online history too. Recreating
+a deleted key starts a new lineage. Backups and filesystem snapshots can
+retain deleted or pruned values. This is not secure erase.
+
+`read`, `scan` and `redact` include retained values in bounded batches.
+An archived match such as `<agent-vault:HISTORY:github.token:3>` cannot
+resolve to an old secret in `exec`, `template` or `write`. An active match
+takes precedence for identical values. Normal reads and exec use active
+values only. Treat files containing ambiguous or overlapping matches as
+sensitive. Review all redacted output before sharing.
+
+### Enroll and recover an authenticator
+
+Give each machine a distinct certificate CommonName in Bob's `authz.json`.
+Sharing an identity also shares its policy, seed, throttle and replay state.
+On a private Bob terminal, authenticate with the master password. Scan the
+QR or enter the private otpauth URI using a standard authenticator, then
+confirm with a six-digit code. Avoid screen sharing, terminal recording and
+persistent scrollback. No code is accepted from flags, environment variables
+or pipes. Enrollment consumes that time step. Wait for the next code.
+
+```sh
+bob totp enable alice-macbook
+bob totp enable alice-linux
+bob totp list
+bob totp status alice-macbook
+bob totp policy show
+bob totp policy show alice-macbook
+bob totp policy add alice-macbook exec
+bob totp policy remove alice-macbook exec
+bob totp policy inherit alice-macbook
+bob totp policy validate
+```
+
+Lost a phone? From the trusted Bob host run `bob totp reset alice-macbook`
+and authenticate with the master password. Confirm the replacement device
+to invalidate the old seed. Cancelled or failed binding leaves the previous
+state intact. Emergency `bob totp disable alice-macbook` removes the encrypted
+record but preserves any policy override for re-enrollment. These operations
+require a local interactive administrator. Review `totp-admin.log`, protect
+the audit trail and take a new backup. Before deleting an identity from
+authz, disable it and clear any override with `policy inherit`.
+
+### Operation registry and policy
+
+The default required set for **enabled** identities is `get.reveal`, `shell`,
+`write`, `template`, `eth.new`, `eth.reveal-mnemonic`, `rollback` and
+`history.prune`. All other configurable IDs start unprotected.
+
+| Category | Additional operation IDs |
+|---|---|
+| Metadata and hygiene | `get`, `list`, `has`, `status`, `history`, `audit`, `rekey-status` |
+| Value processing | `exec`, `read`, `redact`, `scan`, `set`, `import`, `rm`, `desc`, `rekey`, `backfill-meta` |
+| Wallet | `eth.address`, `eth.show`, `eth.list` (also ls), `eth.import` |
+| Local utilities | `gen`, `completion`, `__complete-keys`, `allowlist-check`, `init` |
+| Existing certificate replacement | `enroll`, `install-cert` |
+
+Initial enrollment and first certificate installation have no authenticated
+identity yet. Build information, help and formatting an exec match string
+are informational only. Standalone utilities on a fresh, empty profile have
+no identity to check. For an expired certificate, bootstrap a fresh profile
+in a separate directory and migrate the backed-up vault after verifying
+identity, CA, endpoint and authorization.
+
+Use `bob totp policy default-add OP` and `default-remove OP` to change
+the inherited set. The first per-identity change copies the effective
+list. An explicit override replaces the default in full. An empty array
+requires no codes. A missing override inherits. A missing required array,
+unknown or repeated operation, duplicate identity or damaged referenced file
+is an error. `inherit` deletes an override. Bob writes immutable
+`totp-policy-<digest>.json` files and atomically switches the reference in
+`envelope.json`. Do not edit them by hand. Changes take effect on the next
+check without a daemon restart. The enrollment flag comes from the encrypted
+record, independently of the rule list.
+
+Default automation is unchanged.
+
+```sh
+alice exec --env GH_TOKEN='<agent-vault:gh-pat>' -- /opt/homebrew/bin/gh api user
+```
+
+Adding `exec` to a required list makes unattended invocations fail. The same
+applies to pipelines, completion and JSON consumers when their IDs require
+a code. Use a separate restricted automation identity. See
+[security boundaries](SECURITY.md) before relying on command policy.
+
 ## Install
 
-Building v3.7.1 requires **Go 1.27.5 or later**. Update Alice, Bob and the
+Building this branch requires **Go 1.27.5 or later**. Update Alice, Bob and the
 recovery scripts together. From a source checkout, use `go install ./cmd/...`.
-Once the v3.7.1 tag is published, install both commands from the tag.
+The previous stable pair is available for pre-upgrade environments only.
 
 ```sh
 go install github.com/kaka-milan-22/AnB/v3/cmd/bob@v3.7.1
@@ -493,7 +616,7 @@ It migrates only — it never uninstalls or deletes agent-vault. `alice set --st
 
 ### alice — non-interactive commands
 
-These commands can run without a TTY. `exec` passes resolved values to the
+These commands can run without a TTY under the default policy. `exec` passes resolved values to the
 allowlisted program through its environment. Review child output and logging.
 
 | Command | Description |
@@ -505,7 +628,7 @@ allowlisted program through its environment. Review child output and logging.
 | `alice status` | Enrollment + Bob reachability/unlock state |
 | `alice scan <file> [--json]` | Audit a file for vaulted + unvaulted secrets (redacted output — line numbers + key names, no values) |
 | `alice get <key> [--json]` | Secret **metadata** (no value); `--json` for scripts. The value needs `--reveal` — TTY only, see below. |
-| `alice desc <key> [text] [--clear]` | Show/set/clear a description (pure local metadata; no Bob, no decryption) |
+| `alice desc <key> [text] [--clear]` | Show/set/clear a description (local metadata after policy check, no decryption) |
 | `alice audit [--strict] [--ignore G,…]` | Local hygiene scan: weak / stale-master-key / missing-metadata. `--strict` exits non-zero on findings; `--ignore` excludes matching globs. |
 | `alice backfill-meta [--reason R]` | Populate length/strength/master-key-version for pre-existing secrets — decrypts to **measure** only (never reveals); leaves set/updated times. |
 | `alice completion <zsh\|bash>` | Print a shell completion script (completes commands + existing key names) |
@@ -535,7 +658,7 @@ Existing files retain their permissions. Prefer `template` for atomic replacemen
 
 | Command | Description |
 |---|---|
-| `alice rekey-status` | Per-K-version entry counts in vault.json (local; no Bob round-trip) |
+| `alice rekey-status` | Per-K-version entry counts in vault.json (active and archived after policy check) |
 | `alice rekey [--reason R]` | Force-migrate every vault entry to Bob's current K version |
 
 ### alice — setup
@@ -580,6 +703,26 @@ All randomness comes from `crypto/rand`.
 ---
 
 ## Backup & restore
+
+Use the current scripts and both current CLI binaries for recovery. The
+paired backup includes Alice's revision counters and archived ciphertexts
+and Bob's encrypted TOTP records, replay state and policy snapshots.
+`bob list-keys --vault-dir DIR` checks Alice's key dependencies offline.
+`bob totp policy validate` checks the referenced policy against authz.
+The authenticated seal is verified when Bob unlocks. If status needs a
+code, use offline restore and check interactively before resuming service.
+A Bob restore over an existing TOTP configuration refuses a different
+policy, roster or administration generation even with `--force`. Recover
+such sets to a new directory with `--no-restart` and reconcile first.
+Keep audit logs separately. Make new backups after enrollment, rotation
+and reset. See [restore precautions](SECURITY.md#history-and-totp-trust-boundaries).
+
+The first save upgrades a v1 vault to schema 38. TOTP management upgrades
+the Bob envelope from schema 3 to 4. Older binaries reject the corresponding
+new files. Never strip the version fields. Downgrade only by restoring an
+isolated, verified pre-upgrade pair with matching keys and old binaries.
+This discards later changes and TOTP protections. Reconcile them before
+switching, or keep using the new binaries with a restored older snapshot.
 
 `scripts/anb-vault.sh` is the full backup/restore tool for both sides' state.
 It packs the *entire* state directory (minus volatile `*.log`/`*.pid`/`*.sock`/
@@ -646,7 +789,7 @@ the age CLI version used for encryption. Use `-i IDENTITY` to override
 
 ### Restore checks and rollback
 
-1. Restore requires Bash, `jq`, the corresponding AnB CLI, and OpenSSL with
+1. Restore requires Bash, `jq`, both AnB CLIs, and OpenSSL with
    ML-DSA-65 support. It checks the archive integrity, role, required state
    files, and certificate chain before replacing state. For pre-v3.6 credentials,
    [reissue the mTLS certificates](#upgrade-an-existing-v350-vault) using the
@@ -775,7 +918,7 @@ alice get <some-key>       # metadata; or `alice exec`/`alice shell` to decrypt
 
 > **For AI agents:** steps 2 and 3 (`bob migrate-aad`, `bob serve`) prompt for
 > the master password on a TTY — these are the **human operator's** steps. An
-> agent must hand them to the operator and run them itself, and must **not** set
+> agent must leave these steps to the operator, and must **not** set
 > `$ANB_BOB_PASSWORD` to work around the prompt (that would pull the master
 > password into the agent's environment/context). Run non-interactively, both
 > commands fail closed with `needs the master password: run on a TTY`. The agent
@@ -801,8 +944,18 @@ go install github.com/kaka-milan-22/AnB/v3/cmd/bob@v3.3.12 \
 
 ## Master key rotation (v2.6+)
 
+Both Master Key and password rotation rewrap TOTP state with the envelope.
+Restart Bob after rotation. Run `alice rekey`, then `alice rekey-status`,
+on **every** Alice, including offline copies. Both active and archived
+ciphertexts count. Lazy rekey only migrates values actually read. Audit
+identifies archived revisions lagging a newer local key version. A zero
+count on one Alice says nothing about the others. Bob cannot enumerate
+remote vaults. Retire an old key only after verifying all dependencies
+and preserving the matching encrypted envelope for historical backups.
+A rekey changes neither the secret revision nor the revision timestamp.
+
 Since v2.6 Bob stores the master key as a **versioned set** (`envelope.json`
-schema v3) and `bob rotate-master-password` **also adds a fresh K version by
+schema v3 or v4 with TOTP) and `bob rotate-master-password` **also adds a fresh K version by
 default**. Old vault.json ciphertext still decrypts (Bob can open any version
 it holds); on the next alice access of an old-K entry, Bob also returns the
 same plaintext re-sealed under the current K — alice writes it back to
@@ -1257,7 +1410,7 @@ Plus parse errors (lines that fail `aclrules.Parse`) always exit 1.
 - `--file PATH` — check a specific file (useful for testing candidate rules before committing)
 - `--strict` — exit non-zero on WARNINGs too (suitable for CI / pre-commit hooks)
 
-**When to run:** before adding a hand-written rule, before a release, or in a pre-commit hook on the same machine that holds the rules file. The check is purely local — no daemon round-trip, no decrypts.
+**When to run:** before adding a hand-written rule, before a release, or in a pre-commit hook on the same machine that holds the rules file. Linting reads local rules after the command policy check, without decrypting secrets.
 
 ---
 

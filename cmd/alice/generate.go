@@ -9,7 +9,7 @@ import (
 // gen — generate random password candidates and print them. Pipe-friendly:
 // the output is one candidate per line on stdout (no banner, no labels), so
 // `alice gen | alice set --stdin --force <key>` is the natural compose flow.
-// Generation is purely local (no Bob, no vault touch); the produced bytes
+// Generation is local after any enrolled policy check. The produced bytes
 // are fresh entropy, not an existing secret, so there's no exfil risk to
 // gate on TTY presence.
 func cmdGen(args []string) error {
@@ -21,6 +21,9 @@ func cmdGen(args []string) error {
 	fs.IntVar(&count, "n", 1, "how many to generate (1-10)")
 	fs.IntVar(&count, "count", 1, "alias for -n")
 	parse(fs, args)
+	if err := check("", "gen"); err != nil {
+		return err
+	}
 
 	if count < 1 || count > 10 {
 		return fmt.Errorf("-n must be 1-10 (got %d)", count)

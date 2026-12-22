@@ -31,6 +31,7 @@ import (
 	"github.com/kaka-milan-22/AnB/v3/internal/server"
 	"github.com/kaka-milan-22/AnB/v3/internal/statefile"
 	"github.com/kaka-milan-22/AnB/v3/internal/term"
+	"github.com/kaka-milan-22/AnB/v3/internal/totp"
 	"github.com/kaka-milan-22/AnB/v3/internal/version"
 )
 
@@ -50,6 +51,8 @@ func main() {
 	}
 	var err error
 	switch os.Args[1] {
+	case "totp":
+		err = cmdTOTP(os.Args[2:])
 	case "ca":
 		err = cmdCA(os.Args[2:])
 	case "init":
@@ -95,6 +98,7 @@ func usage() {
 	fmt.Fprintf(w, row, "-V, --version", "print version and exit")
 
 	fmt.Fprint(w, "\nCommands:\n")
+	fmt.Fprintf(w, row, "totp [--help]", "Manage per-identity TOTP enrollment and policy")
 	fmt.Fprintf(w, row, "ca init [options]", "Create the private CA — the trust root for everyone")
 	fmt.Fprintf(w, row, "init [options]", "Generate + wrap the master key, mint the server cert")
 	fmt.Fprintf(w, row, "sign-csr [options] <csr.pem>", "Sign an Alice CSR → client certificate")
@@ -102,7 +106,7 @@ func usage() {
 	fmt.Fprintf(w, row, "check-authz [--dir DIR]", "Validate authz.json without unlocking Bob")
 	fmt.Fprintf(w, row, "rotate-master-password", "New password + new K (lazy rewrap). --keep-key keeps the old behavior (password only).")
 	fmt.Fprintf(w, row, "rotate-master-key", "Add a fresh K under the same password; --finalize <id> retires an old K.")
-	fmt.Fprintf(w, row, "list-keys", "Show K versions in envelope.json (no password needed).")
+	fmt.Fprintf(w, row, "list-keys [--vault-dir DIR]", "List K versions, or offline Alice key dependencies.")
 	fmt.Fprintf(w, row, "migrate-aad", "One-shot: bind each vault entry's name as AAD (offline; backs up first).")
 
 	fmt.Fprint(w, "\nCommon: --dir DIR        state dir (default ~/.anb/bob or $ANB_BOB_DIR)\n")
@@ -548,6 +552,10 @@ func cmdServe(args []string) error {
 	defer ln.Close()
 
 	srv := server.New(store, policy, audit)
+	srv.Gate = &totp.Gate{Dir: d, Store: store, Authz: policy}
+	if err := srv.Gate.Check(); err != nil {
+		return err
+	}
 
 	// Clean shutdown: zeroize the key on signal.
 	sigc := make(chan os.Signal, 1)

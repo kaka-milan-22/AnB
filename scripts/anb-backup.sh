@@ -59,6 +59,14 @@ shift 2
 
 # Pick up only files that actually exist (some — exec-allowlist.json,
 # authz.json — are optional and might not have been initialized).
+if [ "$side" = bob ]; then
+  for policy in "$dir"/totp-policy-*.json; do
+    [ -f "$policy" ] || continue
+    name=${policy##*/}
+    [[ "$name" =~ ^totp-policy-[0-9a-f]{64}\.json$ ]] || exit 1
+    files="$files $name"
+  done
+fi
 present=""
 for f in $files; do
   [ ! -L "$dir/$f" ] || { echo "refusing linked state file" >&2; exit 1; }

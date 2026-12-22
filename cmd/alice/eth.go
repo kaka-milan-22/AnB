@@ -77,6 +77,9 @@ func cmdEthNew(args []string) error {
 	name := fs.String("name", ethDefaultName, "vault entry name to store the mnemonic under")
 	parse(fs, args)
 	requireExportTTY("alice eth new")
+	if err := check(*dir, "eth.new"); err != nil {
+		return err
+	}
 
 	if !keyname.Valid(*name) {
 		return fmt.Errorf("invalid --name %q (use key or namespace.key)", *name)
@@ -90,7 +93,7 @@ func cmdEthNew(args []string) error {
 	}
 	if existing, exists := v.Get(*name); exists {
 		fmt.Fprintf(os.Stderr, "⚠ %q already exists (set %s).\n", *name, existing.CreatedAt)
-		fmt.Fprintln(os.Stderr, "  Overwriting would destroy the existing mnemonic and all addresses derived from it.")
+		fmt.Fprintln(os.Stderr, "  Replacing this mnemonic changes all derived addresses. Keep an independent recovery copy.")
 		ok, _ := term.Confirm("Overwrite?", false)
 		if !ok {
 			fmt.Println("Cancelled.")
@@ -108,19 +111,14 @@ func cmdEthNew(args []string) error {
 		return err
 	}
 
-	cl, _, err := loadClient(s)
+	cl, cfg, err := loadClient(s)
 	if err != nil {
 		return err
 	}
-	packed, err := cl.Encrypt(*name, mnemonic)
-	if err != nil {
+	desc := fmt.Sprintf("ETH BIP-39 mnemonic (%d words, derive m/44'/60'/0'/0/N)", *words)
+	if err := stageValue(cl, cfg, v, *name, mnemonic, desc, 0, false); err != nil {
 		return err
 	}
-	v.Set(*name, localvault.SecretEntry{
-		Value:     packed,
-		CreatedAt: nowStamp(),
-		Desc:      fmt.Sprintf("ETH BIP-39 mnemonic (%d words, derive m/44'/60'/0'/0/N)", *words),
-	})
 	if err := s.Save(v); err != nil {
 		return err
 	}
@@ -146,11 +144,15 @@ func cmdEthAddress(args []string) error {
 	name := fs.String("name", ethDefaultName, "vault entry holding the mnemonic")
 	index := fs.Uint("index", 0, "BIP-44 index N for m/44'/60'/0'/0/N")
 	parse(fs, args)
+	if err := check(*dir, "eth.address"); err != nil {
+		return err
+	}
+
 	*name = keyname.Canonical(*name)
 	// No TTY requirement — addresses are PUBLIC. Safe to pipe / log /
 	// post on Slack. The mnemonic stays inside this process.
 
-	mnemonic, err := loadMnemonic(*dir, *name)
+	mnemonic, err := loadMnemonic(*dir, *name, false)
 	if err != nil {
 		return err
 	}
@@ -179,6 +181,9 @@ func cmdEthShow(args []string) error {
 		requireExportTTY("alice eth show --reveal-mnemonic")
 	}
 
+	if err := checkEth(*dir, *reveal); err != nil {
+		return err
+	}
 	s := localvault.Open(*dir)
 	v, err := s.Load()
 	if err != nil {
@@ -189,7 +194,7 @@ func cmdEthShow(args []string) error {
 		return fmt.Errorf("no vault entry named %q (try `alice eth new` or `alice eth import`)", *name)
 	}
 
-	mnemonic, err := loadMnemonic(*dir, *name)
+	mnemonic, err := loadMnemonic(*dir, *name, false)
 	if err != nil {
 		return err
 	}
@@ -229,6 +234,10 @@ func cmdEthImport(args []string) error {
 	dir := dirFlag(fs)
 	name := fs.String("name", ethDefaultName, "vault entry name to store the mnemonic under")
 	parse(fs, args)
+	if err := check(*dir, "eth.import"); err != nil {
+		return err
+	}
+
 	requireTTY("alice eth import")
 
 	if !keyname.Valid(*name) {
@@ -267,20 +276,14 @@ func cmdEthImport(args []string) error {
 		return err
 	}
 
-	cl, _, err := loadClient(s)
+	cl, cfg, err := loadClient(s)
 	if err != nil {
 		return err
 	}
-	packed, err := cl.Encrypt(*name, mnemonic)
-	if err != nil {
+	desc := fmt.Sprintf("ETH BIP-39 mnemonic (%d words, derive m/44'/60'/0'/0/N) — imported", len(strings.Fields(mnemonic)))
+	if err := stageValue(cl, cfg, v, *name, mnemonic, desc, 0, false); err != nil {
 		return err
 	}
-	words := strings.Fields(mnemonic)
-	v.Set(*name, localvault.SecretEntry{
-		Value:     packed,
-		CreatedAt: nowStamp(),
-		Desc:      fmt.Sprintf("ETH BIP-39 mnemonic (%d words, derive m/44'/60'/0'/0/N) — imported", len(words)),
-	})
 	if err := s.Save(v); err != nil {
 		return err
 	}
@@ -315,6 +318,9 @@ func cmdEthList(args []string) error {
 	fs.Var(&include, "include", "also list this vault key (repeatable; for entries without the alice-eth description)")
 	noAddr := fs.Bool("no-addr", false, "skip address derivation (faster, no Bob round-trip per entry)")
 	parse(fs, args)
+	if err := check(*dir, "eth.list"); err != nil {
+		return err
+	}
 
 	s := localvault.Open(*dir)
 	v, err := s.Load()
@@ -364,7 +370,7 @@ func cmdEthList(args []string) error {
 		if *noAddr {
 			continue
 		}
-		mnemonic, derr := loadMnemonic(*dir, names[i])
+		mnemonic, derr := loadMnemonic(*dir, names[i], i+1 < len(matches))
 		if derr != nil {
 			rows[i].AddrError = derr.Error()
 			continue
@@ -425,7 +431,7 @@ func sortedVaultKeys(v *localvault.Vault) []string {
 
 // loadMnemonic fetches and decrypts the stored mnemonic. Returned string
 // holds plaintext — caller must releaseString() it when done.
-func loadMnemonic(dir, name string) (string, error) {
+func loadMnemonic(dir, name string, more bool) (string, error) {
 	s := localvault.Open(dir)
 	v, err := s.Load()
 	if err != nil {
@@ -439,7 +445,7 @@ func loadMnemonic(dir, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	pts, rewraps, err := cl.DecryptMany([]string{name}, []string{entry.Value})
+	pts, rewraps, err := cl.DecryptBatch([]string{name}, []string{entry.Value}, more)
 	if err != nil {
 		return "", err
 	}

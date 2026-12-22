@@ -9,6 +9,10 @@ package proto
 const MaxResponseBytes = 8 << 20
 
 const (
+	OpBegin       = "begin"
+	OpUpdate      = "update"
+	OpRollback    = "rollback"
+	CodeTOTP      = "totp-required"
 	OpEncrypt     = "encrypt"     // Plaintext + Key  -> Packed
 	OpDecrypt     = "decrypt"     // Packed + Key      -> Plaintext
 	OpDecryptMany = "decryptMany" // PackedMany + Keys -> PlaintextMany
@@ -35,13 +39,21 @@ const (
 // forge any reason it likes — but it gives the operator a "why" column when
 // auditing. Empty Reason is omitted from the wire and the audit line.
 type Request struct {
-	Op         string   `json:"op"`
-	Key        string   `json:"key,omitempty"`
-	Keys       []string `json:"keys,omitempty"`
-	Plaintext  string   `json:"plaintext,omitempty"`
-	Packed     string   `json:"packed,omitempty"`
-	PackedMany []string `json:"packedMany,omitempty"`
-	Reason     string   `json:"reason,omitempty"`
+	More           bool     `json:"more,omitempty"`
+	Keep           int      `json:"keep,omitempty"`
+	Operation      string   `json:"operation,omitempty"`
+	OTP            string   `json:"otp,omitempty"`
+	Revision       uint64   `json:"revision,omitempty"`
+	PreviousAt     string   `json:"previousAt,omitempty"`
+	Target         string   `json:"target,omitempty"`
+	TargetRevision uint64   `json:"targetRevision,omitempty"`
+	Op             string   `json:"op"`
+	Key            string   `json:"key,omitempty"`
+	Keys           []string `json:"keys,omitempty"`
+	Plaintext      string   `json:"plaintext,omitempty"`
+	Packed         string   `json:"packed,omitempty"`
+	PackedMany     []string `json:"packedMany,omitempty"`
+	Reason         string   `json:"reason,omitempty"`
 }
 
 // Response is one result. OK gates the payload fields; on failure Code/Error
@@ -53,6 +65,11 @@ type Request struct {
 // vault.json for opportunistic migration. Empty / nil = no rewrap needed
 // (already on current). Pre-v2.6 alices ignore these fields.
 type Response struct {
+	Archived            string   `json:"archived,omitempty"`
+	UpdatedAt           string   `json:"updatedAt,omitempty"`
+	LenBytes            int      `json:"lenBytes,omitempty"`
+	EntropyBits         int      `json:"entropyBits,omitempty"`
+	Unchanged           bool     `json:"unchanged,omitempty"`
 	OK                  bool     `json:"ok"`
 	Error               string   `json:"error,omitempty"`
 	Code                string   `json:"code,omitempty"`

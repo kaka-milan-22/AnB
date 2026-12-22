@@ -28,6 +28,9 @@ func cmdBackfillMeta(args []string) error {
 	dir := dirFlag(fs)
 	reason := fs.String("reason", "[backfill-meta]", `audit-only "why" string; logged in Bob's ALLOW line`)
 	parse(fs, args)
+	if err := check(*dir, "backfill-meta"); err != nil {
+		return err
+	}
 
 	s := localvault.Open(*dir)
 	v, err := s.Load()

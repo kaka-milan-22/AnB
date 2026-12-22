@@ -30,3 +30,54 @@ their existing permissions. A shell can truncate a redirection target
 before Alice starts. The refusal guarantee covers Alice's own writes.
 
 See [CLI migration](CHANGELOG.md) and the [trust boundary](README.md#trust-boundary-read-this).
+
+## History and TOTP trust boundaries
+
+Bob derives identity from the verified mTLS leaf CN. Authorization is still
+checked on each key. A CLI operation starts on one TLS connection. A required
+code is checked against that identity and the pending operation on that
+connection. Bob restricts the allowed RPC, binds single-key reveals and
+rollback targets, invalidates sessions on policy changes and permits multiple
+frames only for bulk operations. No bearer token or cross-command login is
+issued. A rollback RPC reseals the selected plaintext inside Bob. Prune and
+other local writes are performed by Alice. Bob records authorization, not
+proof that Alice's subsequent filesystem commit succeeded.
+
+**Defense in depth.** Purpose is asserted by the client. A custom client with
+a valid certificate and key permissions can claim an unprotected purpose
+such as exec and use generic DecryptMany to obtain plaintext, including
+retained ciphertexts. Bob cannot attest to an allowlist match, a human, the
+binary, destination or intended child. Old unscoped RPCs are denied for an
+enabled identity. Old clients can still read local files and use unprotected
+identities. Treat the Alice private key, same-UID processes, terminal, PTY,
+child ENV, logs, stdout and stderr as separate risks. Neither TOTP nor
+redaction contains a compromised endpoint. Only give an identity access to
+values that its owner is trusted to read.
+
+Bob generates 160 random bits per enrollment and uses the six-digit
+[RFC 6238](https://www.rfc-editor.org/rfc/rfc6238) HMAC-SHA1 profile with a
+30-second period and one adjacent step either way. A strictly increasing
+accepted step prevents replay, including across process restarts. Five
+failures per identity in a 60-second window throttle attempts. Keep clocks
+synchronized. The code and seed are never command arguments or audit fields.
+Keep secrets out of free-form reasons, descriptions, labels and key names.
+
+The current Master Key seals the seed, last accepted step and throttle
+state together using AES-256-GCM with a NUL-prefixed domain and the identity
+as AAD. These names are outside the vault key grammar. A second seal covers
+the roster, encrypted records, generation and policy digest. Bob serializes
+verification and admin changes with the state-directory lock and commits
+the envelope before returning success. A missing or malformed active policy
+fails closed. Interactive enrollment uses a local QR encoder. No URL is
+sent to a QR service. Protect the screen and authenticator backups.
+
+New value AAD includes the canonical key, revision and UTC value timestamp.
+Legacy v3.7.1 ciphertext retains key-only AAD until it is archived. Validation
+checks ordering, header consistency and key epochs. Ciphertext authenticity
+is verified on use. Descriptions and local metadata summaries are not signed.
+A complete old snapshot can replace newer files. There is no external
+monotonic counter. Restrict filesystem writers, keep a trusted backup
+inventory and isolate restores. Restoring old state can resurrect revoked
+enrollments or forget later code consumption. Before reconnecting, wait at
+least 90 seconds after the last live use and reset any obsolete enrollments.
+Revoke leaked credentials at the provider even if local history was pruned.

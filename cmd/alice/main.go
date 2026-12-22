@@ -12,11 +12,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 
-	"github.com/kaka-milan-22/AnB/v3/internal/aclrules"
 	"github.com/kaka-milan-22/AnB/v3/internal/client"
 	"github.com/kaka-milan-22/AnB/v3/internal/crypto"
 	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
@@ -36,28 +34,8 @@ func main() {
 		return
 	}
 
-	// One-shot migration of v2.x JSON allowlist to v3.0 rules format.
-	// Cheap (just a stat) when nothing to do; runs once per session.
-	// NOTE: This runs against the default dir before --dir is parsed (which
-	// happens inside each command function). Operators using a custom --dir
-	// can run ANB_ALICE_DIR=<dir> alice status to migrate it.
-	// Export commands must not touch files (even legacy rules) before
-	// checking their terminals. Other invocations still migrate on startup.
-	switch os.Args[1] {
-	case "write", "template", "get", "shell", "eth":
-	default:
-		dir := os.Getenv("ANB_ALICE_DIR")
-		if dir == "" {
-			if home, herr := os.UserHomeDir(); herr == nil {
-				dir = filepath.Join(home, ".anb", "alice")
-			}
-		}
-		if dir != "" {
-			_ = aclrules.MigrateLegacy(dir) // best-effort; errors logged inside
-		}
-	}
-
 	cmds := map[string]func([]string) error{
+		"history": cmdHistory, "rollback": cmdRollback,
 		"read": cmdRead, "redact": cmdRedact, "write": cmdWrite, "has": cmdHas, "list": cmdList, "status": cmdStatus, "exec": cmdExec,
 		"set": cmdSet, "get": cmdGet, "rm": cmdRm, "desc": cmdDesc, "import": cmdImport, "gen": cmdGen,
 		"completion": cmdCompletion, "__complete-keys": cmdCompleteKeys,
@@ -76,7 +54,11 @@ func main() {
 		fmt.Fprintf(os.Stderr, "alice: unknown command %q\n", os.Args[1])
 		usage()
 	}
-	if err := fn(os.Args[2:]); err != nil {
+	err := fn(os.Args[2:])
+	if invocation.cl != nil {
+		invocation.cl.Close()
+	}
+	if err != nil {
 		// errExecDenied: caller (cmdExec TTY-confirm path) already
 		// printed the deny output before reading the prompt. Exit
 		// non-zero silently — no second print.
@@ -100,6 +82,7 @@ func usage() {
 	const row = "  %-36s%s\n" // 2-space indent + aligned command column + description
 	w := os.Stderr
 	fmt.Fprint(w, "Usage: alice [options] <command>\n\n")
+	fmt.Fprint(w, "Enrolled commands check Bob policy. TOTP prompts require all three TTYs.\n")
 	fmt.Fprint(w, "Human-only exports require TTYs on stdin, stdout and stderr. PTYs can satisfy this check.\n")
 	fmt.Fprint(w, "https://github.com/kaka-milan-22/AnB\n\n")
 
@@ -108,6 +91,8 @@ func usage() {
 	fmt.Fprintf(w, row, "-V, --version", "print version and exit")
 
 	fmt.Fprint(w, "\nCommands:\n")
+	fmt.Fprintf(w, row, "history <key> [--json]", "List active and archived revisions, or --prune --keep N")
+	fmt.Fprintf(w, row, "rollback <key> --revision N", "Restore an archive as a new active revision")
 	fmt.Fprintf(w, row, "read <file>", "Mask vault values and suspected tokens (best effort, requires vault)")
 	fmt.Fprintf(w, row, "redact", "Filter stdin → stdout (best effort, requires vault)")
 	fmt.Fprintf(w, row, "write [options] <file>", "Human-only: restore placeholders from --content or terminal input (Ctrl-D)")
@@ -173,15 +158,17 @@ func parse(fs *flag.FlagSet, args []string) []string {
 	return pos
 }
 
-// loadClient builds an mTLS client from Alice's enrolled state.
-func loadClient(s *localvault.Store) (*client.Client, *localvault.Config, error) {
+// newClient builds an mTLS client from Alice's enrolled state.
+func newClient(s *localvault.Store, cert []byte) (*client.Client, *localvault.Config, error) {
 	cfg, err := s.LoadConfig()
 	if err != nil {
 		return nil, nil, fmt.Errorf("not enrolled (no config.json) — run `alice enroll`")
 	}
-	cert, err := os.ReadFile(s.ClientCertPath())
-	if err != nil {
-		return nil, cfg, fmt.Errorf("no client cert — run `alice enroll`, have Bob sign the CSR, then `alice install-cert`")
+	if cert == nil {
+		cert, err = os.ReadFile(s.ClientCertPath())
+		if err != nil {
+			return nil, cfg, fmt.Errorf("no client cert — run `alice enroll`, have Bob sign the CSR, then `alice install-cert`")
+		}
 	}
 	key, err := os.ReadFile(s.ClientKeyPath())
 	if err != nil {
@@ -216,9 +203,9 @@ func requireExportTTY(cmd string) {
 }
 
 // decryptAllValues returns a map of plaintext→keyName for every secret, asking
-// Bob to decrypt the whole batch in one round-trip. Empty if the vault is empty.
+// Bob to decrypt bounded batches. Empty if the vault is empty.
 // Opportunistic v2.6 migration: any rewrapped entries are written back to
-// vault.json before returning (best-effort; failures don't block the caller).
+// vault.json before returning. A conflict fails closed.
 func decryptAllValues(s *localvault.Store) (map[string]string, error) {
 	v, err := s.LoadRequired()
 	if err != nil {
@@ -227,29 +214,12 @@ func decryptAllValues(s *localvault.Store) (map[string]string, error) {
 	if len(v.Secrets) == 0 {
 		return map[string]string{}, nil
 	}
-	keys := make([]string, 0, len(v.Secrets))
-	packed := make([]string, 0, len(v.Secrets))
-	for k, e := range v.Secrets {
-		keys = append(keys, k)
-		packed = append(packed, e.Value)
-	}
 	cl, _, err := loadClient(s)
 	if err != nil {
 		return nil, err
 	}
-	pts, rewraps, err := cl.DecryptMany(keys, packed)
-	if err != nil {
-		return nil, err
-	}
-	if n, werr := applyRewraps(s, keys, packed, rewraps); werr != nil {
-		// Best-effort: log but don't fail the read path.
-		fmt.Fprintf(os.Stderr, "warning: failed to write back %d rewrapped entries: %v\n", n, werr)
-	}
-	m := make(map[string]string, len(keys))
-	for i := range keys {
-		m[pts[i]] = keys[i]
-	}
-	return m, nil
+	vals, _, _, err := processVault(s, v, cl, true)
+	return vals, err
 }
 
 // applyRewraps overwrites vault entries whose ciphertext was rewrapped on

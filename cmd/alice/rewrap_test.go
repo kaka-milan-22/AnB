@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
@@ -73,7 +74,7 @@ func TestDelayedRewrapPreservesNewCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fresh := localvault.SecretEntry{Value: "v2:new", UpdatedAt: "later"}
+	fresh := localvault.SecretEntry{Revision: 1, Value: "v2:new", UpdatedAt: "later"}
 	v.Set("rotated", fresh)
 	v.Remove("deleted")
 	if err := s.Save(v); err != nil {
@@ -96,7 +97,7 @@ func TestDelayedRewrapPreservesNewCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Secrets["rotated"] != fresh || got.Has("deleted") || got.Secrets["unchanged"].Value != "v2:c" {
+	if !reflect.DeepEqual(got.Secrets["rotated"], fresh) || got.Has("deleted") || got.Secrets["unchanged"].Value != "v2:c" {
 		t.Fatal("delayed batch did not preserve newer state")
 	}
 }
