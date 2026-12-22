@@ -1,0 +1,65 @@
+name: Paired v3.8 performance
+on:
+  push:
+    branches: [ci/v3.8-paired-validation]
+permissions:
+  contents: read
+jobs:
+  linux-amd64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: candidate
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: 7c1e536582f88932bca6123b961cbffd7588e4ad
+          path: baseline
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version-file: candidate/go.mod
+          cache: false
+      - name: Compare isolated snapshots on the same runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/isolated"
+          mkdir -p "$HOME"
+          uname -sm
+          go version
+          test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
+          # Add only the matching fixture and request counter to the baseline.
+          cp candidate/.github/paired-baseline.go.txt baseline/e2e/perf_test.go
+          sed -i '
+            /^func startBob(/i var benchStore *keystore.Store
+            s/srv := server.New(store, policy, func(kind string, kv ...any) {})/benchStore = store; srv := server.New(store, policy, func(kind string, kv ...any) {if kind == "ALLOW" {calls.Add(1)}})/
+            /^func newExecHarness(/,/^}/s/{DefaultAllow: true}/{DefaultAllow: true, RateLimits: map[string]int{"default":10000}}/
+          ' baseline/e2e/full_test.go
+          (cd baseline && go test -count=1 -v -run '^TestPairedPerf$' ./e2e) | tee base
+          for n in 0 10; do
+            (cd candidate && ARCHIVES=$n go test -tags performance -count=1 -v -run '^TestPairedPerf$' ./e2e) | tee "archives$n"
+          done
+          (cd candidate && go test -count=1 -v -run '^TestVerifyLatency$' ./internal/totp) | tee otp
+          awk '
+            /^perf / {
+              k=$2"/"$3
+              if (FILENAME=="base") { ms[k]=$4; mem[k]=$6; next }
+              full=FILENAME=="archives10"
+              if (!(k in ms)) exit 1
+              if ($3=="bytes") {
+                if ($4 > ms[k]*(full?12:1.5)) exit 1
+              } else {
+                if ($4 > ms[k]*(full?15:2)+(full?50:15)) exit 1
+                if ($6 > mem[k]*(full?15:2)+(full?32768:20480)) exit 1
+                if ($8 > 40 || ($3=="exec" && $8!=2) || (($3=="get" || $3=="list") && $8!=1)) exit 1
+              }
+              count++
+            }
+            /median verification \+ persistence/ {
+              if ($NF ~ /ms$/ && $NF+0 < 50 || $NF ~ /µs$/) verified=1
+            }
+            END { if (count!=36 || !verified) exit 1 }
+          ' base archives0 archives10 otp
