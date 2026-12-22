@@ -78,7 +78,13 @@ tar_safe() {
     tar -tvf "$1" | LC_ALL=C awk '!/^[-d]/ { bad=1 } END { exit bad }'
 }
 
-need_cmd() { command -v "$1" >/dev/null 2>&1 || die "$1 not on PATH${2:+ ($2)}"; }
+need_cmd() {
+  command -v "$1" >/dev/null 2>&1 && return 0
+  if [ -n "$2" ]; then
+    die "$1 not on PATH ($2)"
+  fi
+  die "$1 not on PATH"
+}
 
 # UTC timestamp, deterministic format good for lexical sort.
 now_ts() { date -u +%Y%m%dT%H%M%SZ; }
