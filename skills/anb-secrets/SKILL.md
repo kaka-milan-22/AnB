@@ -29,7 +29,7 @@ Check that it will not echo credentials. Bob authorizes requests by identity.
 | `alice list [-l] [--json] [glob]` | See which secret names exist (no values). `-l` adds length / strength / master-key-version columns; `--json` includes those fields; a glob (e.g. `'kfk-*'`) filters names. |
 | `alice has KEY... [--json]` | Check specific keys exist. |
 | `alice get KEY [--json]` | Show a secret's **metadata** (no value): desc, set + last-updated time, master-key version, exact length, strength estimate (`⚠ weak` flagged). `--json` for machine parsing. |
-| `alice audit [--strict] [--ignore G,…]` | Local hygiene scan over stored metadata (no values): flags weak secrets, entries lagging the newest master-key version, and entries missing metadata. `--strict` exits non-zero on any finding (CI); `--ignore` drops matching globs (e.g. `'*user*'`). |
+| `alice audit [--strict] [--ignore G,…]` | Local hygiene scan over stored metadata (no values): flags weak secrets, active and archived entries using a different master key from Bob’s current version, and entries missing metadata. `--strict` exits non-zero on any finding (CI); `--ignore` drops matching globs (e.g. `'*user*'`). |
 | `alice status` | Check bob is reachable + unlocked. |
 | `alice read FILE` | Mask exact values and suspected tokens in authorized files. Detection is best effort. Prefer `scan` for unfamiliar formats. |
 | `alice scan FILE [--json]` | Audit a file for vaulted + suspected-unvaulted secrets (output is redacted — line numbers + key names, no values). |

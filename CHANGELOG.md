@@ -1,15 +1,17 @@
 # Changelog
 
-## Unreleased — v3.8.0
+## v3.8.0 — Secret History and per-identity TOTP
+
+2026-12-22
 
 Secret history keeps ten prior ciphertexts by default. Use `alice history`
-to inspect metadata, `alice rollback --revision N` to create a fresh active
-revision and `alice history --prune --keep N` for confirmed cleanup.
+to inspect metadata, `alice rollback KEY --revision N` to create a fresh active
+revision and `alice history KEY --prune --keep N` for confirmed cleanup.
 Redaction, scan, backup, audit and rekey cover retained revisions.
 
 Bob administrators can enroll individual certificate identities with
 `bob totp enable ID` and adjust `bob totp policy` per operation. Existing
-identities are unenrolled. Default exec remains unattended with the v3.7.1
+identities keep working without enrollment. Default exec remains unattended with the v3.7.1
 explicit ENV binding and allowlist. Enrolled CLI operations now contact
 Bob for policy checks, including local metadata commands. Existing
 three-stream TTY checks still apply.
@@ -18,6 +20,7 @@ Back up both sides first. Upgrade Bob, Alice and recovery scripts together.
 No new certificate or Vault initialization is required for v3.7.1.
 Upgraded state is one-way. See the [upgrade and recovery guide](README.md#secret-history-and-per-identity-totp)
 and [trust boundaries](SECURITY.md#history-and-totp-trust-boundaries).
+The [validation report](docs/v3.8-validation.md) covers both platforms.
 
 ## v3.7.1 — Authorization, redaction and password isolation
 

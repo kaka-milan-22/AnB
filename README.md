@@ -26,7 +26,11 @@ api_token: <agent-vault:stripe-key>
 $ alice get stripe-key --reveal          # refuses when stdout is piped
 ```
 
-**Before upgrading to v3.7.1**, review the [migration guide](CHANGELOG.md).
+**Upgrading from v3.7.1?** Back up both sides and read the
+[history and TOTP migration guide](#secret-history-and-per-identity-totp).
+Use the new Bob, Alice and recovery scripts together.
+
+**Upgrading from an earlier version?** Review the [migration guide](CHANGELOG.md).
 Existing `exec` rules need explicit env-to-key bindings to inject secrets.
 Children receive only approved env entries. Validate Bob's policy with
 `bob check-authz --dir DIR` before restarting.
@@ -291,13 +295,13 @@ a code. Use a separate restricted automation identity. See
 
 ## Install
 
-Building this branch requires **Go 1.27.5 or later**. Update Alice, Bob and the
+Building v3.8.0 requires **Go 1.27.5 or later**. Update Alice, Bob and the
 recovery scripts together. From a source checkout, use `go install ./cmd/...`.
-The previous stable pair is available for pre-upgrade environments only.
+To install the tagged release directly, run both commands below.
 
 ```sh
-go install github.com/kaka-milan-22/AnB/v3/cmd/bob@v3.7.1
-go install github.com/kaka-milan-22/AnB/v3/cmd/alice@v3.7.1
+go install github.com/kaka-milan-22/AnB/v3/cmd/bob@v3.8.0
+go install github.com/kaka-milan-22/AnB/v3/cmd/alice@v3.8.0
 ```
 
 After install, `alice version` / `bob version` (also `-V` / `--version`)
