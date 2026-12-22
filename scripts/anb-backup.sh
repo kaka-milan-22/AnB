@@ -42,7 +42,8 @@ Defaults to passphrase mode. Extra args are forwarded to age, e.g.
    -R recipients.txt   one recipient per line
 
 Restore:
-   age -d <file>.age | tar -C ~/.anb/<side> -xf -
+   Extract into a fresh private directory, then validate before switching.
+   Never overwrite live TOTP state with an older snapshot.
 USAGE
     exit 2
     ;;
@@ -83,6 +84,17 @@ trap 'rm -f -- "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 # shellcheck disable=SC2086
 tar -C "$dir" -cf - $present | age "$@" > "$tmp"
+# A concurrent policy commit can introduce a new file between the glob
+# above and tar reading the envelope. Never publish an incomplete pair.
+if [ "$side" = bob ]; then
+  for policy in "$dir"/totp-policy-*.json; do
+    [ -f "$policy" ] || continue
+    case " $present " in
+      *" ${policy##*/} "*) ;;
+      *) echo "Bob policy changed during backup. Retry." >&2; exit 1 ;;
+    esac
+  done
+fi
 [ -s "$tmp" ]
 mv -f -- "$tmp" "$out"
 

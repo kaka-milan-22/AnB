@@ -163,6 +163,10 @@ func TestLegacyHistoryRekeyAndRedaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	ks.AddKey(2, key)
+	// The entire snapshot still uses K1. No lazy rekey has exposed K2 yet.
+	if out := h.run(t, "", "audit"); !strings.Contains(out, "revision 1") || !strings.Contains(out, "2 stale") {
+		t.Fatal("audit missed pre-rekey dependencies")
+	}
 	h.interactive(t, "", "get", "sample", "--reveal")
 	e := h.entry(t, "sample")
 	if e.KeyEpoch != 2 || e.Revision != 2 || e.History[0].KeyEpoch != 1 {

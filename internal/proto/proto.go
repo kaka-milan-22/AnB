@@ -65,6 +65,7 @@ type Request struct {
 // vault.json for opportunistic migration. Empty / nil = no rewrap needed
 // (already on current). Pre-v2.6 alices ignore these fields.
 type Response struct {
+	CurrentKeyVersion   int      `json:"currentKeyVersion,omitempty"`
 	Archived            string   `json:"archived,omitempty"`
 	UpdatedAt           string   `json:"updatedAt,omitempty"`
 	LenBytes            int      `json:"lenBytes,omitempty"`

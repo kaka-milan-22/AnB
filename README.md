@@ -948,8 +948,9 @@ Both Master Key and password rotation rewrap TOTP state with the envelope.
 Restart Bob after rotation. Run `alice rekey`, then `alice rekey-status`,
 on **every** Alice, including offline copies. Both active and archived
 ciphertexts count. Lazy rekey only migrates values actually read. Audit
-identifies archived revisions lagging a newer local key version. A zero
-count on one Alice says nothing about the others. Bob cannot enumerate
+compares each active and archived version with Bob’s current key, even
+before the first lazy rekey. A zero count on one Alice says nothing about
+the others. Bob cannot enumerate
 remote vaults. Retire an old key only after verifying all dependencies
 and preserving the matching encrypted envelope for historical backups.
 A rekey changes neither the secret revision nor the revision timestamp.

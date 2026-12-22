@@ -14,11 +14,10 @@ import (
 // audit — after the Bob policy check, inspect metadata without decryption. It
 // reads only what's already in vault.json. Flags three things:
 //   - weak secrets (entropy in the "weak" tier, ~<28 bit)
-//   - entries lagging the newest master-key version seen locally
+//   - entries using a different master-key version from Bob
 //   - entries with no strength metadata yet (need `alice backfill-meta`)
 //
-// Staleness is inferred from the highest keyEpoch present; for the
-// authoritative current K version, see `bob list-keys` / `alice rekey-status`.
+// The current K version comes from the authenticated policy response.
 // --strict exits non-zero when any issue is found (handy in CI).
 func cmdAudit(args []string) error {
 	fs := newFS("audit")
@@ -69,17 +68,9 @@ func cmdAudit(args []string) error {
 		listing = kept
 	}
 
-	// Newest master-key version seen locally; entries below it lag behind.
-	maxEpoch := 0
-	for _, e := range v.Secrets {
-		for _, h := range e.History {
-			maxEpoch = max(maxEpoch, h.KeyEpoch)
-		}
-	}
-	for _, l := range listing {
-		if l.KeyEpoch > maxEpoch {
-			maxEpoch = l.KeyEpoch
-		}
+	current := invocation.cl.AuditKeyVersion
+	if current == 0 {
+		return fmt.Errorf("audit incomplete: Bob has no current master key loaded")
 	}
 
 	var weak, stale, missing []localvault.Listing
@@ -90,16 +81,17 @@ func cmdAudit(args []string) error {
 			weak = append(weak, l)
 		}
 		for _, h := range v.Secrets[l.Key].History {
-			if h.KeyEpoch < maxEpoch {
+			if h.KeyEpoch != current {
 				stale = append(stale, localvault.Listing{Key: fmt.Sprintf("%s (revision %d)", l.Key, h.Revision), KeyEpoch: h.KeyEpoch})
 			}
 		}
-		if l.KeyEpoch != 0 && l.KeyEpoch < maxEpoch {
+		l.KeyEpoch = v.Secrets[l.Key].Active().KeyEpoch
+		if l.KeyEpoch != current {
 			stale = append(stale, l)
 		}
 	}
 
-	fmt.Printf("Audited %d secret%s (local metadata only).\n", len(listing), plural(len(listing)))
+	fmt.Printf("Audited %d secret%s (metadata only).\n", len(listing), plural(len(listing)))
 
 	fmt.Println("\nWeak secrets (entropy in the weak tier, ~<28 bit):")
 	if len(weak) == 0 {
@@ -112,7 +104,7 @@ func cmdAudit(args []string) error {
 		tw.Flush()
 	}
 
-	fmt.Printf("\nStale master key (below the newest version seen, v%d):\n", maxEpoch)
+	fmt.Printf("\nStale master key (different from Bob's current version, v%d):\n", current)
 	if len(stale) == 0 {
 		fmt.Println("  none")
 	} else {

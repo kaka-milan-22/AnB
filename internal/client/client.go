@@ -29,11 +29,12 @@ var (
 )
 
 type Client struct {
-	conn   *tls.Conn
-	reader *bufio.Reader
-	addr   string
-	tlsCfg *tls.Config
-	dialTO time.Duration
+	AuditKeyVersion int // Bob's current version at the audit check, zero when locked.
+	conn            *tls.Conn
+	reader          *bufio.Reader
+	addr            string
+	tlsCfg          *tls.Config
+	dialTO          time.Duration
 	// reason is attached to every outbound proto.Request. Operator-supplied
 	// free text; logged by Bob in the ALLOW audit line, not authorized on.
 	// SetReason once per logical alice invocation.
@@ -227,6 +228,8 @@ func (c *Client) Begin(r proto.Request, prompt func() (string, error)) error {
 	}
 	if err != nil {
 		c.Close()
+	} else if r.Operation == "audit" {
+		c.AuditKeyVersion = resp.CurrentKeyVersion
 	}
 	return err
 }

@@ -63,6 +63,10 @@ func (s *Server) request(id string, c *session, r proto.Request) proto.Response 
 		if r.Operation == "history.prune" {
 			s.audit("PRUNE_AUTHORIZED", "identity", id, "key", r.Key, "keep", r.Keep)
 		}
+		if r.Operation == "audit" {
+			current, _ := s.store.CurrentVersion()
+			return proto.Response{OK: true, CurrentKeyVersion: current}
+		}
 		return proto.Response{OK: true}
 	}
 	if c.challenge != nil {

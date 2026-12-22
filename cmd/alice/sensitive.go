@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/kaka-milan-22/AnB/v3/internal/ca"
-
 	"github.com/kaka-milan-22/AnB/v3/internal/keyname"
 	"github.com/kaka-milan-22/AnB/v3/internal/localvault"
 	"github.com/kaka-milan-22/AnB/v3/internal/pwgen"
