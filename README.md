@@ -125,7 +125,11 @@ request against it (like Kubernetes client-cert auth).
 
 ### Key namespaces
 
-Use `alice set kaka.eth` and `alice get kaka.eth` for key `eth` in namespace `kaka`. Each component uses the existing lowercase key syntax. The dot separates the two components. Bare names belong to `default`, so `eth` and `default.eth` address the same entry. Upgrading from v3.4.1 preserves the existing vault and ciphertext. For older ciphertext, see [the AAD migration instructions](#upgrading-to-v341-aad-ciphertext-binding).
+Use `alice set kaka.eth` and `alice get kaka.eth` for key `eth` in namespace `kaka`. A single dot separates the namespace from the key. Bare names belong to `default`, so `eth` and `default.eth` address the same entry. Upgrading from v3.4.1 preserves the existing vault and ciphertext. For older ciphertext, see [the AAD migration instructions](#upgrading-to-v341-aad-ciphertext-binding).
+
+Starting with v3.8.1, keys and namespaces are case-sensitive and accept ASCII letters, digits, `-` and `_`. Each component must begin and end with a letter or digit. `api_key`, `API_KEY`, `apiKey` and `api-key` are four distinct entries. Only lowercase `default` is special. Upgrade Bob first, then Alice, before using the new names.
+
+Use the exact spelling in placeholders and exec bindings. For example, `TOKEN=<agent-vault:Team_1.API_KEY>` requires a `TOKEN=Team_1.API_KEY` binding. Bob's policy prefix `Team_1.API_` matches this key and excludes `Team_1.api_key`.
 
 `alice list` lists the default namespace. `alice list -ns kaka` shows short names in `kaka`. `alice list -a` shows canonical names across all namespaces. Glob filters match the displayed names. With `rm`, a bare glob selects only default keys, and `kaka.*` selects keys in `kaka`. Placeholders accept qualified names such as `<agent-vault:kaka.eth>`.
 
@@ -295,13 +299,13 @@ a code. Use a separate restricted automation identity. See
 
 ## Install
 
-Building v3.8.0 requires **Go 1.27.5 or later**. Update Alice, Bob and the
+Building v3.8.1 requires **Go 1.27.5 or later**. Update Alice, Bob and the
 recovery scripts together. From a source checkout, use `go install ./cmd/...`.
 To install the tagged release directly, run both commands below.
 
 ```sh
-go install github.com/kaka-milan-22/AnB/v3/cmd/bob@v3.8.0
-go install github.com/kaka-milan-22/AnB/v3/cmd/alice@v3.8.0
+go install github.com/kaka-milan-22/AnB/v3/cmd/bob@v3.8.1
+go install github.com/kaka-milan-22/AnB/v3/cmd/alice@v3.8.1
 ```
 
 After install, `alice version` / `bob version` (also `-V` / `--version`)
@@ -578,8 +582,11 @@ alice read config.yaml           # secret values → <agent-vault:key>
 # audit a file for vaulted + unvaulted secrets
 alice scan config.yaml
 
-# bulk import a .env, remove
-alice import .env
+# Choose one import mode
+alice import .env                    # API_KEY becomes api-key
+alice import .env --preserve-names   # API_KEY stays API_KEY
+
+# Remove a key
 alice rm old-key
 ```
 
@@ -639,7 +646,7 @@ allowlisted program through its environment. Review child output and logging.
 | `alice exec [--env KEY=V]... [--reason R] [--show-match-string] -- <cmd> [args...]` | Match `~/.anb/alice/exec-allowlist.rules` (Go RE2); on hit, resolve placeholders and `syscall.Exec` the child. Default-deny; cmd must be an absolute path. `--show-match-string` prints the canonical match string. |
 | `alice set <key> (--from-env V \| --stdin \| --generate) [--desc D] [--style S] [-l N] [--force]` | Store/rotate a secret (encrypted by Bob). **Non-TTY needs a value source**; `--force` to overwrite. Authorized by Bob's per-identity authz. |
 | `alice gen [--style S] [-l N] [-n N]` | Generate & print random password(s) — see below |
-| `alice import <file> --yes [--min-length N]` | Bulk-import a `.env` (`--yes` required when non-interactive) |
+| `alice import <file> --yes [--min-length N] [--preserve-names]` | Bulk-import a `.env`. By default names are lowercased and `_` becomes `-`. Use `--preserve-names` to keep the original spelling. Key naming rules still apply. Non-interactive imports require `--yes`. |
 | `alice init` | Initialize an empty local vault |
 | `alice rm <key\|glob>... --yes` | Remove one or more secrets (globs + multiple names; `--yes` when non-interactive). **Local delete, no server-side authz** — recover from an `anb-vault.sh` backup. |
 

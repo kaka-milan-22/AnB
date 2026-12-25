@@ -7,7 +7,12 @@ import (
 )
 
 const Default = "default"
-const Component = `[a-z0-9](?:[a-z0-9-]*[a-z0-9])?`
+
+// Names are case-sensitive. Only a policy prefix may end in a separator.
+const alnum = `[A-Za-z0-9]`
+const continuation = `[A-Za-z0-9_-]*`
+const ComponentPrefix = alnum + continuation
+const Component = alnum + `(?:` + continuation + alnum + `)?`
 const Pattern = Component + `(?:\.` + Component + `)?`
 
 var valid = regexp.MustCompile("^" + Pattern + "$")

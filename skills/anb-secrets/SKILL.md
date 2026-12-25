@@ -23,6 +23,10 @@ Keep values out of prompts, logs and files. Use `<agent-vault:KEY>` only with
 an approved `alice exec` consumer. The child inherits stdout and stderr.
 Check that it will not echo credentials. Bob authorizes requests by identity.
 
+In v3.8.1, keys and namespaces accept uppercase letters and internal
+underscores. Copy the exact spelling into placeholders and exec bindings.
+`api_key`, `API_KEY`, `apiKey` and `api-key` are distinct keys.
+
 **Read / inspect (no writes):**
 | Command | Use it to |
 |---|---|
@@ -44,7 +48,7 @@ Check that it will not echo credentials. Bob authorizes requests by identity.
 |---|---|
 | `alice set KEY (--from-env V \| --stdin \| --generate) [--force]` | Store/rotate a secret. **Non-TTY requires a value source flag** (you can't be prompted). `--force` to overwrite. |
 | `alice gen [--style apple\|full\|passphrase\|pin\|aes256] [-l N]` | Generate random password(s) to stdout (no vault access). |
-| `alice import FILE --yes` | Bulk-import a `.env`. `--yes` required when non-interactive. |
+| `alice import FILE --yes [--preserve-names]` | By default `API_KEY` becomes `api-key`. Use `--preserve-names` to retain case and underscores. Non-interactive imports require `--yes`. |
 | `alice init` | Initialize an empty vault. |
 | `alice desc KEY [text] [--clear]` | Show/set/clear a secret's description. Pure local metadata — no Bob, no decryption, value untouched. |
 | `alice rm KEY\|glob... --yes` | Remove one or more secrets (globs + multiple names; e.g. `alice rm 'tmp-*' old --yes`). `--yes` required when non-interactive. See caveat below. |

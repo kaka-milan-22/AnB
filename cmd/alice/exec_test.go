@@ -197,15 +197,14 @@ func TestParseEnvFlagRejectsNearMissPlaceholder(t *testing.T) {
 	}
 }
 
-// Same fail-closed path when the body has a syntactically-impossible KEY
-// (whitespace, uppercase, etc) — no `did you mean` hint, just the generic
-// grammar reminder.
+// Reject malformed keys, missing prefixes and non-resolvable history markers.
 func TestParseEnvFlagRejectsMalformedAngleBody(t *testing.T) {
 	for _, bad := range []string{
 		"K=<agent-vault: spaced>",
 		"K=<FOO>",
-		"K=<agent-vault:UPPER>",
-		"K=<a_b>", // underscore not allowed
+		"K=<agent-vault:API_>",
+		"K=<agent-vault:HISTORY:API_KEY:1>",
+		"K=<a_b>",
 	} {
 		_, _, err := parseEnvFlag([]string{bad})
 		if err == nil {

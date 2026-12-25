@@ -15,6 +15,7 @@ func TestPolicyLoadFailsClosed(t *testing.T) {
 		`{"rules":{"":["*"]}}`, `{"rules":{"  ":["*"]}}`, `{"rules":{"a\nb":["*"]}}`,
 		`{"rules":{"ci":["."]}}`, `{"rules":{"ci":[".token"]}}`, `{"rules":{"ci":[" x"]}}`,
 		`{"rules":{"ci":["stage.*"]}}`, `{"rules":{"ci":["a.b.c"]}}`,
+		`{"rules":{"ci":["Team_."]}}`, `{"rules":{"ci":["Team._"]}}`, `{"rules":{"ci":["_api"]}}`,
 		`{"rules":{"ci":["-"]}}`, `{"rules":{},"rate_limits":{" ":1}}`,
 		`{"rules":{},"rate_limits":{"ci":0}}`,
 	} {
@@ -27,6 +28,27 @@ func TestPolicyLoadFailsClosed(t *testing.T) {
 	}
 	if (&Policy{Rules: map[string][]string{"ci": {""}}}).Allowed("ci", "token") {
 		t.Fatal("empty prefix granted access")
+	}
+}
+
+func TestCaseSensitivePrefixes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "authz.json")
+	const body = `{"rules":{"ci":["API_", "Team_1.apiK", "Ops_US."]}}`
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := OpenOrDefault(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]bool{
+		"API_KEY": true, "api_key": false, "API-KEY": false, "prod.API_KEY": false,
+		"Team_1.apiKey": true, "Team_1.apikey": false, "team_1.apiKey": false,
+		"Ops_US.token": true, "ops_us.token": false,
+	} {
+		if got := p.Allowed("ci", key); got != want {
+			t.Errorf("Allowed(%q) = %v, want %v", key, got, want)
+		}
 	}
 }
 

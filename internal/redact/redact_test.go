@@ -93,9 +93,11 @@ func TestIsValidPlaceholder(t *testing.T) {
 		// Whitespace inside the body breaks the strict grammar.
 		{"<agent-vault: foo>", false},
 		{"<agent-vault:foo >", false},
-		// Wrong charset in KEY.
-		{"<agent-vault:FOO>", false},
-		{"<agent-vault:foo_bar>", false},
+		{"<agent-vault:FOO>", true},
+		{"<agent-vault:foo_bar>", true},
+		{"<agent-vault:Team_1.apiKey>", true},
+		{"<agent-vault:foo/bar>", false},
+		{"<agent-vault:HISTORY:API_KEY:3>", false},
 		// Substring of a valid placeholder — IsValidPlaceholder requires the
 		// entire string to be a placeholder, not just contain one.
 		{"prefix<agent-vault:foo>", false},

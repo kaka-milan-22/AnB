@@ -1,5 +1,20 @@
 # Changelog
 
+## v3.8.1 — Case-sensitive keys and underscores
+
+2026-12-25
+
+Keys and namespaces now accept uppercase ASCII letters and internal
+underscores. `api_key`, `API_KEY`, `apiKey` and `api-key` can coexist.
+Placeholders, exec bindings, history markers and Bob's policy prefixes
+preserve case. A prefix such as `Team_1.API_` matches `Team_1.API_KEY`.
+
+Use `alice import FILE --preserve-names` to keep environment variable names.
+The default import still converts `API_KEY` to `api-key`.
+
+Upgrade Bob first and then Alice before using the new names. Existing
+v3.8.0 vaults, certificates and policies need no migration.
+
 ## v3.8.0 — Secret History and per-identity TOTP
 
 2026-12-22

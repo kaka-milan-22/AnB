@@ -438,6 +438,7 @@ func cmdImport(args []string) error {
 	fs := newFS("import")
 	dir := dirFlag(fs)
 	minLen := fs.Int("min-length", 8, "minimum value length to import")
+	preserveNames := fs.Bool("preserve-names", false, "keep env names as case-sensitive vault keys (default: API_KEY becomes api-key)")
 	yes := fs.Bool("yes", false, "skip the confirm prompt (required when non-interactive)")
 	pos := parse(fs, args)
 	if err := check(*dir, "import"); err != nil {
@@ -445,7 +446,7 @@ func cmdImport(args []string) error {
 	}
 
 	if len(pos) != 1 {
-		return fmt.Errorf("usage: alice import <file> [--yes]")
+		return fmt.Errorf("usage: alice import <file> [--preserve-names] [--yes]")
 	}
 	raw, err := os.ReadFile(pos[0])
 	if err != nil {
@@ -476,13 +477,18 @@ func cmdImport(args []string) error {
 			continue
 		}
 		value := strings.Trim(strings.TrimSpace(t[eq+1:]), `"'`)
-		vaultKey := strings.ToLower(strings.ReplaceAll(envKey, "_", "-"))
+		vaultKey := envKey
+		if !*preserveNames {
+			vaultKey = strings.ToLower(strings.ReplaceAll(envKey, "_", "-"))
+		}
 		c := cand{envKey: envKey, vaultKey: vaultKey, value: value}
 		switch {
 		case len(value) < *minLen:
 			c.skip = fmt.Sprintf("too short (%d chars)", len(value))
 		case common[strings.ToLower(value)]:
 			c.skip = "common value"
+		case !keyname.Valid(vaultKey):
+			return fmt.Errorf("cannot import %q: vault keys must start and end with a letter or digit", envKey)
 		}
 		cands = append(cands, c)
 	}

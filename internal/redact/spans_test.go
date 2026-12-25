@@ -110,7 +110,7 @@ func TestEntropyBesideKnownValue(t *testing.T) {
 }
 
 func TestPreserveExistingPlaceholders(t *testing.T) {
-	const original = "<agent-vault:db-pass> <agent-vault:UNVAULTED:sha256:abcd1234abcd>"
+	const original = "<agent-vault:db-pass> <agent-vault:UNVAULTED:sha256:abcd1234abcd> <agent-vault:HISTORY:Team_1.API_KEY:2>"
 	values := map[string]string{"vault": "secondary", "db-pass": "alias", "abcd1234": "short"}
 	input := original + " vault"
 	out := Redact(input, values)

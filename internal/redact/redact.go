@@ -18,11 +18,11 @@ const (
 	highEntropyMinLength = 12
 	englishBigramHitRate = 0.3
 	placeholderPrefix    = "<agent-vault:"
+	historyPattern       = placeholderPrefix + `HISTORY:` + keyname.Pattern + `:[0-9]+>`
 )
 
 var (
-	// Key group is lowercase alnum+hyphens, so this never matches the uppercase
-	// UNVAULTED placeholders — the two are disjoint.
+	// The extra colons in UNVAULTED and HISTORY markers cannot occur in a key.
 	placeholderRE = regexp.MustCompile(`<agent-vault:(` + keyname.Pattern + `)>`)
 	unvaultedRE   = regexp.MustCompile(`<agent-vault:UNVAULTED:sha256:([a-f0-9]{8,16})>`)
 

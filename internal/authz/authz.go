@@ -45,9 +45,10 @@ type Policy struct {
 	DefaultAllow bool `json:"-"`
 }
 
-// A prefix may end in '-' or cover an entire explicit namespace ("stage.").
+// A prefix may end in '-' or '_' or cover an entire explicit namespace ("stage.").
 // Only "*" can span namespaces. An empty bare prefix is never intentional.
-var validPrefix = regexp.MustCompile(`^(?:\*|[a-z0-9][a-z0-9-]*|` + keyname.Component + `\.(?:[a-z0-9][a-z0-9-]*)?)$`)
+var validPrefix = regexp.MustCompile(`^(?:\*|` + keyname.ComponentPrefix + `|` +
+	keyname.Component + `\.(?:` + keyname.ComponentPrefix + `)?)$`)
 
 func ValidIdentity(id string) bool {
 	return id != "" && strings.TrimSpace(id) == id && strings.IndexFunc(id, unicode.IsControl) == -1

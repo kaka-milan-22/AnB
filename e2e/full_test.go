@@ -661,6 +661,66 @@ func TestAliceMigratesLegacyAllowlist(t *testing.T) {
 	}
 }
 
+func TestAliceKeySpelling(t *testing.T) {
+	h := newExecHarness(t)
+	for key, value := range map[string]string{
+		"api_key": "fixture-lower", "API_KEY": "fixture-upper",
+		"apiKey": "fixture-mixed", "Team_1.apiKey": "fixture-team",
+	} {
+		h.run(t, value, "set", key, "--stdin")
+		h.run(t, "", "get", key, "--json")
+		if got := h.run(t, value, "redact"); got != "<agent-vault:"+key+">" {
+			t.Fatalf("redact lost the spelling of %q", key)
+		}
+	}
+	if got := strings.TrimSpace(h.run(t, "", "list", "-ns", "Team_1")); got != "apiKey" {
+		t.Fatalf("unexpected namespace listing %q", got)
+	}
+	if _, _, err := h.cl.Decrypt("api_key", h.entry(t, "API_KEY").Value); !errors.Is(err, client.ErrDecryptFailed) {
+		t.Fatalf("wrong-case key should fail AAD verification, got %v", err)
+	}
+	const child = "/usr/bin/env"
+	h.seedAllowlist(t, aclrules.LiteralRule(child, nil, []string{"TOKEN=API_KEY"}, "fixture"))
+	run := func(key string) ([]byte, error) {
+		return h.command(t, "exec", "--env", "TOKEN=<agent-vault:"+key+">", "--", child).Output()
+	}
+	if out, err := run("default.API_KEY"); err != nil || string(out) != "TOKEN=fixture-upper\n" {
+		t.Fatalf("exact binding failed: %v", err)
+	}
+	if out, err := run("api_key"); err == nil || len(out) != 0 {
+		t.Fatal("binding allowed a different case")
+	}
+}
+
+func TestImportPreserveNames(t *testing.T) {
+	h := newExecHarness(t)
+	path := filepath.Join(h.tmpDir, "variables")
+	if err := os.WriteFile(path, []byte("API_KEY=fixture-upper\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h.run(t, "", "import", path, "--yes")
+	if got := strings.TrimSpace(h.run(t, "", "list")); got != "api-key" {
+		t.Fatalf("default import changed: %q", got)
+	}
+	if err := os.WriteFile(path, []byte("API_KEY=fixture-new\napi_key=fixture-lower\napiKey=fixture-mixed\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h.run(t, "", "import", path, "--preserve-names", "--yes")
+	if err := os.WriteFile(path, []byte("API_KEY=fixture-overwrite\n_INVALID=fixture-invalid\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.command(t, "import", path, "--preserve-names", "--yes").Run(); err == nil {
+		t.Fatal("import accepted a leading underscore")
+	}
+	for key, want := range map[string]string{
+		"api-key": "fixture-upper", "API_KEY": "fixture-new", "api_key": "fixture-lower", "apiKey": "fixture-mixed",
+	} {
+		if got, _, err := h.cl.Decrypt(key, h.entry(t, key).Value); err != nil || got != want {
+			t.Errorf("wrong imported value for %q: %v", key, err)
+		}
+	}
+}
+
 func TestAliceKeyNamespaces(t *testing.T) {
 	h := newExecHarness(t)
 	h.seedSecret(t, "eth", "legacy fixture")
